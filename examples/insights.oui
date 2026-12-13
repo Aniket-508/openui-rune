@@ -1,0 +1,12 @@
+root = Stack([title, filters, panel])
+title = TextContent("Weekly orders", "large-heavy")
+$region = "all"
+filters = FormControl("Region", picker)
+picker = Select("region", [SelectItem("all", "All stores"), SelectItem("east", "East coast")], "Choose a region", null, $region)
+orders = $region == "all" ? [72, 56, 97, 84, 112] : [38, 32, 54, 51, 70]
+days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+panel = Card([summary, views])
+summary = TextContent("Orders: " + @Sum(orders), "large")
+views = Tabs([TabItem("chart", "Chart", [chart]), TabItem("table", "Table", [table])])
+chart = BarChart(days, [Series("Orders", orders)], "vertical", "Day of week", null, 165)
+table = Table([Col("Day", days), Col("Orders", orders, "number")])

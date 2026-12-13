@@ -1,0 +1,18 @@
+[
+  {"t":2.70, "type":"tap", "key":"oui-e191dbc9a386d0c3-trigger"},
+  {"t":3.55, "type":"tap", "key":"oui-e191dbc9a386d0c3-option-east"},
+  {"t":5.10, "type":"tap", "key":"segment1"},
+  {"t":6.75, "type":"tap", "key":"segment0"},
+  {"t":7.70, "type":"tap", "key":"composer"},
+  {"t":7.95, "type":"type", "text":"Make a signup form.", "every":0.065},
+  {"t":9.60, "type":"tap", "key":"send"},
+  {"t":11.75, "type":"tap", "key":"oui-f10b42d7bfd190ec"},
+  {"t":12.85, "type":"type", "text":"Alex Park", "every":0.07},
+  {"t":13.65, "type":"key", "name":"Tab"},
+  {"t":13.95, "type":"type", "text":"alex@example.com", "every":0.075},
+  {"t":15.65, "type":"tap", "key":"oui-f10b42d7bfd190ec"},
+  {"t":17.85, "type":"tap", "key":"demo-2"},
+  {"t":20.60, "type":"tap", "x":224, "y":415},
+  {"t":21.35, "type":"tap", "x":224, "y":415},
+  {"t":22.85, "type":"tap", "x":117, "y":469}
+]

@@ -1,0 +1,13 @@
+root = Stack([title, details, ticket, actions], "column", "l")
+title = TextContent("Demo night passes", "large-heavy")
+details = TextContent("Friday at 6 pm  /  Main stage  /  $24 per guest")
+$guests = 2
+ticket = Card([count, price, controls])
+count = TextContent("Guests: " + $guests, "large")
+price = TextContent("Total: $" + $guests * 24, "large-heavy")
+controls = Buttons([remove, add])
+remove = Button("Remove guest", @Set($guests, $guests > 1 ? $guests - 1 : 1), "secondary")
+add = Button("Add guest", @Set($guests, $guests + 1), "secondary")
+actions = Buttons([confirm, reset])
+confirm = Button("Confirm selection", @ToAssistant("Passes selected: " + $guests))
+reset = Button("Reset", @Reset($guests), "secondary")

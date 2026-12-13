@@ -1,0 +1,11 @@
+# openui 0.1.0 (5e30fa5f8f824050e90ce95e0c2aa54baea1790f), extended for query dependencies and patch merging.
+[package]
+name = "openui"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voxell-tech/openui-rs"
+publish = false
+
+[dependencies]
+thiserror = "2"
