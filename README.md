@@ -2,9 +2,7 @@
 
 **Chat replies you can interact with, rendered in native Rust.** [OpenUI Lang](https://www.openui.com/docs/openui-lang/syntax) streams in as text. [Rune](https://github.com/anomalyco/rune) draws the controls as they arrive. No browser, webview, or JavaScript runtime in the desktop app.
 
-[**Watch the 25-second demo (MP4)**](media/demo.mp4?raw=true) · [Run it locally](#run-it-locally) · [Explore the renderer](IMPLEMENTATION.md)
-
-[![Native chat demo: the weekly orders chart streams in, switches to East coast, then shows the same data as a table. The OpenUI source and live region binding are visible alongside it.](media/preview.gif)](media/demo.mp4?raw=true)
+[Run it locally](#run-it-locally) · [Embed it in a Rune app](#embed-it-in-a-rune-app)
 
 The left pane is the chat. The right pane shows the exact program being parsed, plus live state and events. Change the region and the chart updates **without another model call**.
 
@@ -20,10 +18,9 @@ The first build downloads dependencies. After that, the demo runs offline with n
 
 | [Orders](examples/insights.oui) | [Sign up](examples/signup.oui) | [Tickets](examples/tickets.oui) |
 | --- | --- | --- |
-| [![East coast chart showing 245 orders](media/orders.png)](media/orders.png) | [![Completed sign-up form with structured host event](media/signup.png)](media/signup.png) | [![Four demo night tickets with a calculated total of $96](media/tickets.png)](media/tickets.png) |
-| **0:00** · Choose **East coast**. The total drops from 421 to 245. Switch to **Table** to inspect the daily counts. | **0:08** · Type “Make a signup form.” Submit it empty, then fill it in. Inspect the event sent to the host. | **0:18** · Choose **Tickets**. Add two guests and confirm. Watch `$guests` and the total change together. |
+| Choose **East coast**. The total drops from 421 to 245. Switch to **Table** to inspect the daily counts. | Type “Make a signup form.” Submit it empty, then fill it in. Inspect the event sent to the host. | Choose **Tickets**. Add two guests and confirm. Watch `$guests` and the total change together. |
 
-Select a heading to read its OpenUI program, or a screenshot to open it full size.
+Select a heading to read its OpenUI program.
 
 ## Try your own response
 
@@ -48,11 +45,11 @@ add = Button("Add guest", @Set($guests, $guests + 1))
 - **Render:** Mount `openui_rune::render` in a Rune view. See the [minimal host](examples/renderer.rs) or the [chat and source inspector](examples/chat.rs).
 - **Handle actions:** Read `drain_events()` in the host. Tools are disabled by default. The host owns permissions, network requests, and any real-world effects.
 
-See the [integration guide](IMPLEMENTATION.md) for workspace patches, [component catalog](src/catalog.rs), server prompt generation, and conformance tests.
+See the [component catalog](src/catalog.rs) for the supported controls.
 
-## Replay the recording
+## Record the demo
 
-The [input script](examples/chat-demo.json) drives the actual desktop example through Rune's headless renderer. Install FFmpeg with H.264 support to record it again:
+The [input script](examples/chat-demo.json) drives the actual desktop example through Rune's headless renderer. Install FFmpeg with H.264 support to record it:
 
 ```sh
 cargo run --locked --example chat -- \
@@ -66,4 +63,4 @@ For a still image, no FFmpeg is needed:
 cargo run --locked --example chat -- --scene tickets --at 3 --snap tickets.png
 ```
 
-Rune's [chat example](https://github.com/anomalyco/rune/tree/dev/examples/web-hello) and [showreel](https://github.com/anomalyco/rune/tree/dev/examples/showreel) are useful references for the native composer and capture workflow. All media here was recorded from this repository's chat example.
+Rune's [chat example](https://github.com/anomalyco/rune/tree/dev/examples/web-hello) and [showreel](https://github.com/anomalyco/rune/tree/dev/examples/showreel) are useful references for the native composer and capture workflow.
