@@ -2,7 +2,9 @@
 
 **Chat replies you can interact with, rendered in native Rust.** [OpenUI Lang](https://www.openui.com/docs/openui-lang/syntax) streams in as text. [Rune](https://github.com/anomalyco/rune) draws the controls as they arrive. No browser, webview, or JavaScript runtime in the desktop app.
 
-[Run it locally](#run-it-locally) · [Embed it in a Rune app](#embed-it-in-a-rune-app)
+[**Watch the 25-second demo (MP4)**](media/demo.mp4?raw=true) · [Run it locally](#run-it-locally) · [Embed it in a Rune app](#embed-it-in-a-rune-app)
+
+[![Native chat demo: the weekly orders chart streams in, switches to East coast, then shows the same data as a table. The OpenUI source and live region binding are visible alongside it.](media/preview.gif)](media/demo.mp4?raw=true)
 
 The left pane is the chat. The right pane shows the exact program being parsed, plus live state and events. Change the region and the chart updates **without another model call**.
 
@@ -18,9 +20,10 @@ The first build downloads dependencies. After that, the demo runs offline with n
 
 | [Orders](examples/insights.oui) | [Sign up](examples/signup.oui) | [Tickets](examples/tickets.oui) |
 | --- | --- | --- |
-| Choose **East coast**. The total drops from 421 to 245. Switch to **Table** to inspect the daily counts. | Type “Make a signup form.” Submit it empty, then fill it in. Inspect the event sent to the host. | Choose **Tickets**. Add two guests and confirm. Watch `$guests` and the total change together. |
+| [![East coast chart showing 245 orders](media/orders.png)](media/orders.png) | [![Completed sign-up form with structured host event](media/signup.png)](media/signup.png) | [![Four demo night tickets with a calculated total of $96](media/tickets.png)](media/tickets.png) |
+| **0:00** · Choose **East coast**. The total drops from 421 to 245. Switch to **Table** to inspect the daily counts. | **0:08** · Type “Make a signup form.” Submit it empty, then fill it in. Inspect the event sent to the host. | **0:18** · Choose **Tickets**. Add two guests and confirm. Watch `$guests` and the total change together. |
 
-Select a heading to read its OpenUI program.
+Select a heading to read its OpenUI program, or a screenshot to open it full size.
 
 ## Try your own response
 
