@@ -1,0 +1,41 @@
+---
+title: OpenUI for Rune
+description: Turn a text response into native Rust controls. Rune draws each part as it arrives, then handles edits and calculations locally.
+sidebar:
+  label: Overview
+  icon: book-open
+---
+
+<a class="pass not-prose" href="/playground/" data-astro-reload="">
+  <span class="label">Open playground <span aria-hidden="true">→</span></span>
+  <span class="stub">WebAssembly</span>
+</a>
+
+## Price a ticket
+
+Paste this four-line OpenUI Lang program into the playground. It starts with two guests at \$24 each. Press **Add guest** to change the total from \$48 to \$72 without another model call.
+
+```text counter.oui
+root = Stack([total, add])
+$guests = 2
+total = TextContent("Total: $" + $guests * 24, "large-heavy")
+add = Button("Add guest", @Set($guests, $guests + 1))
+```
+
+`root` lists the controls in display order. The `$` prefix marks a state variable. `@Set` changes its value, so Rune redraws the text that depends on it. No Rust callback has to know the ticket price.
+
+## Send the selection to Rust
+
+<a href="/playground/#tickets" data-astro-reload="">Open the full ticket example</a> and press **Confirm selection**. That button uses `@ToAssistant` to send the host a message and a snapshot of the current state. The host decides what to do next. This demo records the selection without placing an order.
+
+![Desktop Rune chat after adding two guests. The ticket total is $96 and the host event shows four guests beside the original source.](/tickets.webp)
+
+## Choose a starting point
+
+- [Quickstart](/quickstart) — run the desktop chat or open your own `.oui` file.
+- [Embed a response](/embedding) — mount a session in a Rune view and collect its events.
+- [Stream a response](/streaming) — handle partial text, cancellation and edits.
+- [Actions and forms](/actions) — validate fields and inspect the submitted payload.
+- [Component reference](/components) — look up positional arguments and defaults.
+
+[Browse the Rust source on GitHub](https://github.com/Aniket-508/openui-rune)

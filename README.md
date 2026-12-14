@@ -2,7 +2,7 @@
 
 **Chat replies you can interact with, rendered in native Rust.** [OpenUI Lang](https://www.openui.com/docs/openui-lang/syntax) streams in as text. [Rune](https://github.com/anomalyco/rune) draws the controls as they arrive. No browser, webview, or JavaScript runtime in the desktop app.
 
-[**Watch the 25-second demo (MP4)**](media/demo.mp4?raw=true) · [Run it locally](#run-it-locally) · [Embed it in a Rune app](#embed-it-in-a-rune-app)
+[**Open the playground**](https://openui-rune.vercel.app/playground/) · [Documentation](https://openui-rune.vercel.app/) · [Watch the 25-second demo (MP4)](media/demo.mp4?raw=true) · [Run it locally](#run-it-locally)
 
 [![Native chat demo: the weekly orders chart streams in, switches to East coast, then shows the same data as a table. The OpenUI source and live region binding are visible alongside it.](media/preview.gif)](media/demo.mp4?raw=true)
 
@@ -49,6 +49,21 @@ add = Button("Add guest", @Set($guests, $guests + 1))
 - **Handle actions:** Read `drain_events()` in the host. Tools are disabled by default. The host owns permissions, network requests, and any real-world effects.
 
 See the [component catalog](src/catalog.rs) for the supported controls.
+
+## Build the docs and web playground
+
+The [Blume](https://useblume.dev/) site uses Astro. The playground runs this crate in WebAssembly, with the same three `.oui` files as the desktop demo. Edits, validation, and host events stay in your browser.
+
+With Node.js 22.19+ and Rust installed, run from the repository root:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+npm --prefix docs ci
+npm --prefix docs run dev
+```
+
+Use `npm --prefix docs run build` for the static site. Deploy **only `docs/dist/`** to Vercel. The build compiles the Rust playground before generating the docs, so no Rust toolchain is needed on the host.
 
 ## Record the demo
 

@@ -1,2 +1,9 @@
 /target/
 /prompt/node_modules/
+/docs/.blume/
+/docs/.astro/
+/docs/dist/
+/docs/node_modules/
+/docs/public/playground/
+/docs/.vercel/
+/playground/target/

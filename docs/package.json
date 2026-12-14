@@ -1,0 +1,18 @@
+{
+  "name": "openui-rune-docs",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "playground": "bash ../playground/build.sh && node stage-playground.mjs",
+    "predev": "npm run playground",
+    "dev": "blume dev",
+    "prebuild": "npm run playground",
+    "build": "blume build"
+  },
+  "devDependencies": {
+    "blume": "2.3.0"
+  }
+}

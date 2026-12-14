@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Playground · OpenUI for Rune</title>
+  <meta name="description" content="Edit OpenUI Lang and interact with a Rune view rendered in Rust and WebAssembly. No API key required.">
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/playground/style.css">
+  <script type="module" src="/playground/app.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><img src="/openui-logo-wordmark.svg" alt="OpenUI"> for Rune</a>
+  <nav><a href="/">Docs</a><a aria-current="page" href="/playground/">Playground</a><a href="https://github.com/Aniket-508/openui-rune">GitHub ↗</a></nav>
+</header>
+<main>
+  <div class="heading">
+    <div><h1>Playground</h1><p>Edit the source or replay it line by line. Everything runs in your browser.</p></div>
+    <div class="presets" role="group" aria-label="Examples">
+      <button data-demo="insights">Orders</button><button data-demo="signup">Sign up</button><button data-demo="tickets">Tickets</button>
+    </div>
+  </div>
+  <div class="desk">
+    <section class="editor">
+      <div class="bar"><h2>OpenUI Lang</h2><div class="actions">
+        <button id="reset" title="Restore the original example">Reset</button>
+        <button id="copy">Copy</button>
+        <button id="stream" class="primary" disabled>Replay stream</button>
+      </div></div>
+      <div class="code">
+        <pre id="highlight" aria-hidden="true"></pre>
+        <textarea aria-label="OpenUI Lang source" id="source" autocorrect="off" autocomplete="off" autocapitalize="off" spellcheck="false" disabled></textarea>
+      </div>
+      <div class="status"><span id="position"></span><span id="progress" role="status"></span></div>
+    </section>
+    <section class="output">
+      <div class="bar"><h2>Rune preview</h2><span id="runtime" role="status">Loading WebAssembly…</span></div>
+      <div class="surface">
+        <iframe title="Interactive Rune application"></iframe>
+        <div id="loading">Starting the renderer…</div>
+      </div>
+      <div class="log"><h2>Host events</h2><pre id="events" aria-live="polite">Submit a form or confirm tickets to see the payload.</pre></div>
+    </section>
+  </div>
+  <section id="issues" hidden><h2>Diagnostics</h2><ul aria-live="polite"></ul></section>
+  <footer><span>Local examples · No model or network tools</span><a href="https://github.com/Aniket-508/openui-rune/tree/main/examples">View examples on GitHub ↗</a></footer>
+</main>
+</body>
+</html>

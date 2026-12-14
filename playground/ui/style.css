@@ -1,0 +1,52 @@
+* { box-sizing:border-box }
+:root { --ink:#18151a; --muted:#63594f; --rule:#ded4c1; --accent:#b33310; --mono:ui-monospace,'SFMono-Regular',Consolas,monospace; font:15px 'Helvetica Neue',Helvetica,Arial,sans-serif; color:var(--ink); background:#fff9ed }
+body,h1,h2,p,pre { margin:0 }
+a { color:inherit; text-decoration:none }
+a:hover,nav [aria-current] { color:var(--accent) }
+header,nav,.brand,.heading,.bar,.actions,.status,footer,.presets { display:flex; align-items:center; gap:12px }
+header,.heading,.bar,.status,footer { justify-content:space-between }
+header { border-bottom:1px solid var(--rule); padding:18px max(4%,(100% - 1472px)/2) }
+.brand { gap:5px; font-size:22px; font-weight:650; letter-spacing:-1px; white-space:nowrap }
+.brand img { width:121px }
+nav { gap:24px; font-weight:550; font-size:14px }
+main { width:min(92%,1472px); margin:32px auto }
+h1 { font-size:clamp(30px,3vw,42px); letter-spacing:-.055em; font-weight:650; margin-bottom:6px }
+p,footer { color:var(--muted); line-height:1.55 }
+.heading { margin-bottom:24px; align-items:end; flex-wrap:wrap }
+button { font:550 13px system-ui; white-space:nowrap; cursor:pointer; color:inherit; border:0; background:transparent; padding:9px 12px; border-radius:7px }
+button:hover { background:#f1f0ed }
+button:disabled { opacity:.5; cursor:wait }
+:focus-visible { outline:3px solid #e56a3e; outline-offset:2px }
+.presets { border:1px solid var(--rule); background:white; padding:4px; gap:0; border-radius:11px }
+.presets button { min-width:84px }
+.presets [aria-pressed=true] { background:var(--ink); color:white }
+.desk { display:grid; grid-template-columns:1.04fr 1fr; gap:18px }
+section { min-width:0; background:white; border:1px solid var(--rule); border-radius:15px; overflow:hidden; box-shadow:0 3px 8px #201f1c04 }
+.editor,.output { display:flex; flex-direction:column; height:clamp(585px,69vh,940px) }
+.bar { padding:0 18px; min-height:61px; border-bottom:1px solid var(--rule) }
+h2 { font-size:15px; letter-spacing:-.025em; font-weight:640 }
+.actions { gap:2px }
+.primary { background:#bb380f; color:white; margin-left:6px }
+.primary:hover { background:#9a2b07 }
+.code,.surface { position:relative; flex:1; min-height:0 }
+.code,.status { background:#1e1d22; color:#eee9df }
+.code:focus-within { box-shadow:inset 0 0 0 2px #e56a3e }
+.code pre,textarea { position:absolute; inset:0; width:100%; height:100%; margin:0; padding:20px; border:0; outline:none!important; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.75 var(--mono); font-variant-ligatures:none; tab-size:2; scrollbar-width:thin }
+.code pre { pointer-events:none; scrollbar-color:transparent transparent }
+textarea { resize:none; background:transparent; color:transparent; caret-color:white; scrollbar-color:#79777f transparent }
+textarea::selection { background:#fe986c52 }
+.str { color:#a4dfbb }.name { color:#c2b7ff }.value { color:#ffac80 }.pending { opacity:.44 }
+.status { border-top:1px solid #36343e; padding:13px 20px; color:#c5c1ca; font:12px var(--mono) }
+#runtime { font-size:13px; color:var(--muted) }
+#runtime.ready { color:#236446 }
+#runtime.ready:before { content:''; display:inline-block; background:#2c9866; border-radius:50%; width:7px; height:7px; margin-right:7px }
+iframe,#loading { position:absolute; inset:0; width:100%; height:100%; border:0 }
+#loading:not([hidden]) { display:grid; place-content:center; background:#fff; color:var(--muted); padding:24px; text-align:center }
+.log,#issues { padding:15px 20px; border-top:1px solid var(--rule) }
+.log pre { white-space:pre-wrap; overflow-wrap:anywhere; margin-top:8px; color:var(--muted); font:13px/1.5 var(--mono); min-height:40px; max-height:128px; overflow:auto }
+#issues { margin-top:16px; color:#942e0d; background:#fff4ef; border-color:#f5c4b3 }
+#issues ul { padding-left:20px; margin-bottom:0; overflow-wrap:anywhere }
+footer { flex-wrap:wrap; font-size:13px; margin-top:16px }
+@media(max-width:930px){.desk{grid-template-columns:1fr}.editor{height:430px}.output{height:640px}main{margin:22px auto}.heading{align-items:start;flex-direction:column}}
+@media(max-width:560px){nav{gap:14px}nav [aria-current]{display:none}.brand{font-size:18px}.brand img{width:100px}.bar{padding:0 10px;gap:4px}button{padding:9px 7px;font-size:12px}.primary{margin-left:2px}.code pre,textarea{padding:14px;font-size:16px}h2{font-size:14px}.presets{width:100%}.presets button{flex:1}footer{gap:6px}}
+@media(forced-colors:active){.code pre{display:none}textarea{color:CanvasText}}

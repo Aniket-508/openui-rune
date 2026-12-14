@@ -1,3 +1,9 @@
+[workspace]
+members = ["playground"]
+default-members = ["."]
+exclude = ["vendor/openui"]
+resolver = "3"
+
 [package]
 name = "openui-rune"
 version = "0.1.0"

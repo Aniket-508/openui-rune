@@ -2036,6 +2036,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "openui-rune-playground"
+version = "0.1.0"
+dependencies = [
+ "openui-rune",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "orbclient"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
