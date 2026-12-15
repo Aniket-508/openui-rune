@@ -98,28 +98,9 @@ add = Button("Add guest", @Set($guests, $guests + 1))
 
 `Renderer` uses the [bundled Rust runtime](vendor/openui/Cargo.toml). You don't need to install a separate language crate. For custom Kit themes or shared overlays, pass `session()` and `session_mut()` through the low-level `render` accessors. See the [standalone viewer](examples/renderer.rs) and [chat inspector](examples/chat.rs). Tools are disabled by default. The host owns model requests, authorization, storage and real-world effects.
 
-## Release a version
+## Contributing
 
-Releases use [Changesets](https://github.com/changesets/changesets) and GitHub tags. Node is needed for maintainers, not Rust consumers.
-
-1. Run `npm ci` at the repository root, then `npm run changeset`. Choose the bump for `openui-rune`, describe the user-facing change and include the generated `.changeset/*.md` in your PR.
-2. When ready to release, run `npm run version-packages` on the latest `main`. Changesets consumes the pending entries, updates `CHANGELOG.md` and synchronizes the Cargo package, lockfiles, starter and installation examples. Review the diff and run `npm run check-version`.
-3. Merge the version changes to `main`. After the independent consumer tests pass, GitHub Actions creates the `vX.Y.Z` tag and release from the newest changelog entry. Nothing is published to npm or crates.io.
-
-## Build the docs and web playground
-
-The [Blume](https://useblume.dev/) site uses Astro. The playground runs this crate in WebAssembly, with the same three `.oui` files as the desktop demo. Edits, validation, and host events stay in your browser.
-
-With Node.js 22.19+ and Rust installed, run from the repository root:
-
-```sh
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.130 --locked
-npm --prefix docs ci
-npm --prefix docs run dev
-```
-
-Use `npm --prefix docs run build` for the static site. Deploy **only `docs/dist/`** to Vercel. The build compiles the Rust playground before generating the docs, so no Rust toolchain is needed on the host.
+The repository is a Cargo workspace for the crate and the WebAssembly playground, plus a pnpm workspace for the [Blume](https://useblume.dev/) docs and the prompt generator. [Sampo](https://github.com/bruits/sampo) versions the crate and creates the `vX.Y.Z` GitHub releases. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, changesets and releasing.
 
 ## Record the demo
 

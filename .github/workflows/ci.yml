@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags-ignore: ['**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check release references
+        run: pnpm check-version
+      - name: Rust tests
+        run: cargo test --locked --lib --test library --test renderer --test conformance
+      - name: Prompt tests
+        run: pnpm prompt:test
+
+  consumer:
+    name: Independent Git consumer
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build the starter against this commit
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          app=$(mktemp -d)
+          cp -R starter/src starter/Cargo.toml "$app/"
+          sed -i '' "s|^openui-rune = .*|openui-rune = { git = \"file://$PWD\", rev = \"$GITHUB_SHA\" }|" "$app/Cargo.toml"
+          cd "$app"
+          cargo build
+          cargo test

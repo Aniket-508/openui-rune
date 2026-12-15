@@ -82,10 +82,10 @@ Use `statement_id`, `component`, `path` and `hint` when present to point the aut
 
 ## Generate a matching system prompt
 
-For a live model, describe the components this renderer actually supports. From the repository root, export the same ordered library specification the parser uses and pipe it into the bundled prompt generator. This step needs Node.js and npm; running the desktop renderer does not.
+For a live model, describe the components this renderer actually supports. From the repository root, export the same ordered library specification the parser uses and pipe it into the bundled prompt generator. This step needs Node.js and pnpm; running the desktop renderer does not.
 
 ```sh
-npm ci --prefix prompt
+pnpm install
 cargo run --locked --quiet --example spec | node prompt/generate.mjs > system-prompt.txt
 ```
 

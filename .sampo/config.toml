@@ -1,0 +1,13 @@
+version = 1
+
+[git]
+default_branch = "main"
+# Keep the existing v0.1.0 tag format used by Cargo Git dependencies.
+short_tags = "openui-rune"
+
+[github]
+repository = "Aniket-508/openui-rune"
+
+[packages]
+# Only the renderer crate is released. The rest are private tooling.
+ignore = ["cargo/openui-rune-playground", "cargo/openui", "npm/*"]

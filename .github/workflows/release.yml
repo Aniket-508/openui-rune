@@ -1,0 +1,34 @@
+name: Release
+
+# Runs after CI passes on main. When `pnpm release` has bumped the crate,
+# Sampo tags vX.Y.Z and creates the GitHub release from CHANGELOG.md.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      - name: Tag and release with Sampo
+        uses: bruits/sampo/crates/sampo-github-action@54759656ab72a4667ec0d3d4a5bace03eb5d6006 # npm-sampo-v0.27.0
+        with:
+          command: publish
+          create-github-release: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SAMPO_RELEASE_BRANCH: main

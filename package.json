@@ -1,13 +1,20 @@
 {
-  "name": "openui-rune",
-  "version": "0.1.0",
+  "name": "root",
   "private": true,
+  "type": "module",
   "scripts": {
-    "changeset": "changeset",
-    "version-packages": "changeset version && node scripts/version.mjs --write && npm install --package-lock-only --ignore-scripts --no-audit --no-fund",
-    "check-version": "node scripts/version.mjs"
+    "changeset": "sampo add",
+    "release": "sampo release && node scripts/version.mjs --write",
+    "check-version": "node scripts/version.mjs",
+    "docs:dev": "pnpm --filter openui-rune-docs dev",
+    "docs:build": "pnpm --filter openui-rune-docs build",
+    "prompt:test": "pnpm --filter openui-rune-prompt test"
   },
   "devDependencies": {
-    "@changesets/cli": "3.2.0"
-  }
+    "sampo": "0.27.0"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "packageManager": "pnpm@11.10.0"
 }

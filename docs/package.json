@@ -7,10 +7,8 @@
   },
   "scripts": {
     "playground": "bash ../playground/build.sh && node stage-playground.mjs",
-    "predev": "npm run playground",
-    "dev": "blume dev",
-    "prebuild": "npm run playground",
-    "build": "blume build"
+    "dev": "pnpm run playground && blume dev",
+    "build": "pnpm run playground && blume build"
   },
   "devDependencies": {
     "blume": "2.3.0"

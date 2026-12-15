@@ -1,5 +1,5 @@
 [workspace]
-members = ["playground"]
+members = [".", "playground"]
 default-members = ["."]
 exclude = ["vendor/openui", "starter"]
 resolver = "3"

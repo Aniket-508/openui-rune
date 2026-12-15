@@ -1,6 +1,0 @@
-{
-  "changelog": "@changesets/cli/changelog",
-  "baseBranch": "main",
-  "privatePackages": { "version": true, "tag": false },
-  "commit": false
-}
