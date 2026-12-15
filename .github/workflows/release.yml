@@ -1,7 +1,8 @@
 name: Release
 
-# Runs after CI passes on main. When `pnpm release` has bumped the crate,
-# Sampo tags vX.Y.Z and creates the GitHub release from CHANGELOG.md.
+# Runs after CI passes on main. With pending changesets, Sampo opens or updates
+# the "Release (main)" PR. Merging that PR tags vX.Y.Z and creates the GitHub
+# release from CHANGELOG.md.
 on:
   workflow_run:
     workflows: [CI]
@@ -10,13 +11,18 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
+  actions: write
 
 concurrency:
   group: release
   cancel-in-progress: false
 
+env:
+  RELEASE_BRANCH: release/main
+
 jobs:
-  publish:
+  release:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     steps:
@@ -24,11 +30,34 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
-      - name: Tag and release with Sampo
+      - name: Prepare the release PR or publish
         uses: bruits/sampo/crates/sampo-github-action@54759656ab72a4667ec0d3d4a5bace03eb5d6006 # npm-sampo-v0.27.0
         with:
-          command: publish
+          command: auto
+          base-branch: main
+          pr-branch: ${{ env.RELEASE_BRANCH }}
           create-github-release: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SAMPO_RELEASE_BRANCH: main
+      # Sampo bumps Cargo.toml, Cargo.lock and CHANGELOG.md. Move the Git tag in
+      # the starter and install docs to match, then run CI on the PR, since
+      # pushes made with GITHUB_TOKEN don't trigger workflows by themselves.
+      - name: Sync install references on the release PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(gh pr view "$RELEASE_BRANCH" --json state -q .state 2>/dev/null)" != OPEN ]]; then
+            echo "No open release PR."
+            exit 0
+          fi
+          git fetch origin "$RELEASE_BRANCH"
+          git switch -C "$RELEASE_BRANCH" "origin/$RELEASE_BRANCH"
+          node scripts/version.mjs --write
+          if ! git diff --quiet; then
+            git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit -am "Update install references"
+            git push origin "$RELEASE_BRANCH"
+          fi
+          gh workflow run ci.yml --ref "$RELEASE_BRANCH"

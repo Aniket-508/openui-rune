@@ -6,6 +6,8 @@ on:
     tags-ignore: ['**']
   pull_request:
     branches: [main]
+  # The release workflow dispatches CI for the Sampo release PR.
+  workflow_dispatch:
 
 permissions:
   contents: read

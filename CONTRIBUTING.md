@@ -42,6 +42,10 @@ Choose `cargo/openui-rune` and a bump: `patch` for fixes, `minor` for features. 
 
 ## Releasing
 
-1. On an up-to-date `main`, run `pnpm release`. Sampo consumes the changesets, bumps `Cargo.toml` and `Cargo.lock`, and prepends `CHANGELOG.md`. The script then moves the Git tag in the starter, README and install docs to the new version.
-2. Open a pull request with the result. CI checks that every install reference matches the crate version.
-3. After merging, the Release workflow waits for CI, then runs `sampo publish`. Sampo creates the `vX.Y.Z` tag and the GitHub release. Nothing is published to crates.io or npm.
+Releases are automated by the Release workflow, which runs after CI passes on `main`:
+
+1. While changesets are pending, [Sampo](https://github.com/bruits/sampo) opens or updates a **Release (main)** pull request from `release/main`. It consumes the changesets, bumps `Cargo.toml` and `Cargo.lock`, and prepends `CHANGELOG.md`. The workflow then moves the Git tag in the starter, README and install docs to the new version and runs CI on the PR.
+2. Review the changelog and merge the PR when you want to ship. More merged changesets keep updating the same PR.
+3. After the merge, Sampo creates the `vX.Y.Z` tag and the GitHub release. Nothing is published to crates.io or npm.
+
+To preview locally, run `pnpm exec sampo release --dry-run`.

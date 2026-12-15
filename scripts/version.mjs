@@ -14,7 +14,7 @@ for (const path of ['starter/Cargo.toml', 'README.md', 'docs/content/index.mdx',
   if (!pattern.test(before)) throw new Error(`Missing release reference in ${path}`);
   const after = before.replace(pattern, (_, prefix) => prefix + tag);
   if (before === after) continue;
-  if (!write) throw new Error(`${path} is not on ${tag}. Run pnpm release.`);
+  if (!write) throw new Error(`${path} is not on ${tag}. Run node scripts/version.mjs --write.`);
   writeFileSync(path, after);
 }
 
