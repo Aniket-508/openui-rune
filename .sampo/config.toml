@@ -2,6 +2,7 @@ version = 1
 
 [git]
 default_branch = "main"
+release_branches = ["sampo-e2e"]
 # Keep the existing v0.1.0 tag format used by Cargo Git dependencies.
 short_tags = "openui-rune"
 
