@@ -6,7 +6,7 @@ resolver = "3"
 
 [package]
 name = "openui-rune"
-version = "0.1.0"
+version = "0.1.1"
 repository = "https://github.com/Aniket-508/openui-rune"
 documentation = "https://openui-rune.vercel.app/"
 edition = "2024"
