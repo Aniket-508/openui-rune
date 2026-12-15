@@ -7,3 +7,5 @@
 /docs/public/playground/
 /docs/.vercel/
 /playground/target/
+/starter/target/
+/starter/Cargo.lock

@@ -1,12 +1,14 @@
 [workspace]
 members = ["playground"]
 default-members = ["."]
-exclude = ["vendor/openui"]
+exclude = ["vendor/openui", "starter"]
 resolver = "3"
 
 [package]
 name = "openui-rune"
-version = "0.1.0"
+version = "0.2.0"
+repository = "https://github.com/Aniket-508/openui-rune"
+documentation = "https://openui-rune.vercel.app/"
 edition = "2024"
 description = "Native Rune renderer for OpenUI Lang"
 publish = false

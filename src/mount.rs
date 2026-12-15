@@ -126,11 +126,11 @@ impl Mount {
         root: Option<Node<'_>>,
         previous: &Mount,
         edits: &HashMap<Address, String>,
-        strict: bool,
+        library: Option<&crate::Library>,
     ) -> Result<Self, Issue> {
         let mut mounted = Self::default();
         if let Some(node) = root {
-            mounted.visit(node, None, previous, edits, strict)?;
+            mounted.visit(node, None, previous, edits, library)?;
         }
         Ok(mounted)
     }
@@ -140,7 +140,7 @@ impl Mount {
         scope: Option<&str>,
         previous: &Mount,
         edits: &HashMap<Address, String>,
-        strict: bool,
+        library: Option<&crate::Library>,
     ) -> Result<(), Issue> {
         let Node { key, e, .. } = node;
         self.count += 1;
@@ -274,10 +274,7 @@ impl Mount {
         };
         for &slot in slots {
             for child in node.children(slot) {
-                if strict
-                    && !kind
-                        .zip(Kind::from_name(child.e.component()))
-                        .is_some_and(|(p, c)| p.accepts(slot, c))
+                if library.is_some_and(|lib| !lib.accepts(e.component(), slot, child.e.component()))
                 {
                     self.reject(child, "Component not allowed in this slot");
                     continue;
@@ -290,7 +287,7 @@ impl Mount {
                 {
                     continue;
                 }
-                self.visit(child, scope, previous, edits, strict)?;
+                self.visit(child, scope, previous, edits, library)?;
             }
         }
         Ok(())

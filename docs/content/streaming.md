@@ -5,6 +5,27 @@ sidebar:
   icon: radio
 ---
 
+## One ordered stream
+
+Use the renderer directly when only one producer sends deltas at a time:
+
+```rust
+use openui_rune::Renderer;
+
+let mut ui = Renderer::default();
+ui.begin();
+assert!(ui.push("root = Stack([title])\n"));
+assert!(ui.push("title = TextContent(\"Ready\")"));
+assert!(ui.finish());
+assert!(ui.diagnostics().is_empty());
+```
+
+Call `ui.cancel()` to keep the partial view inactive. `ui.set_source(text)` replaces the response and discards edits. A `false` return means the operation was rejected. The short methods always target the current stream.
+
+## Overlapping requests
+
+If an older producer might still send data, retain the token from `let id = ui.begin()` with that request. Use `ui.session_mut().push(id, delta)` and `ui.session_mut().finish(id)` instead of the short methods. The examples below use this lower-level `RenderSession` API.
+
 ## Start with the layout
 
 Write `root` first and refer to the content by name. Rune can display `title` before the statement for `detail` is available. Chunks don't need to end on statement boundaries.

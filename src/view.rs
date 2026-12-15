@@ -104,7 +104,11 @@ impl<
             return col();
         }
         let Some(kind) = Kind::from_name(e.component()) else {
-            return col();
+            return s
+                .views
+                .as_ref()
+                .and_then(|lib| lib.draw(e, key, k))
+                .unwrap_or_else(col);
         };
         let el = match kind {
             Kind::Stack | Kind::Card => {

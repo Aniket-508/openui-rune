@@ -1,0 +1,31 @@
+name: Rune consumer
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  consumer:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test the renderer
+        run: cargo test --locked --lib --test library --test renderer --test conformance
+      - name: Build an independent Git consumer
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          app=$(mktemp -d)
+          cp -R starter/src starter/Cargo.toml "$app/"
+          # On releases exercise the public tag verbatim. On branches test this
+          # checkout as a Git dependency, never the previous public release.
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            sed -i '' "s|^openui-rune = .*|openui-rune = { git = \"file://$PWD\", rev = \"$GITHUB_SHA\" }|" "$app/Cargo.toml"
+          fi
+          cd "$app"
+          cargo build
+          cargo test

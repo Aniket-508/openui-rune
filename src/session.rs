@@ -1,5 +1,5 @@
 use crate::{
-    catalog, history, json_value,
+    history, json_value,
     mount::{Address, Key, Mount, Node},
     runtime_value,
     tools::Tools,
@@ -95,7 +95,7 @@ impl From<&openui::Diagnostic> for Issue {
 /// Owned by the app, one per independently mounted response.
 pub struct RenderSession {
     library: Library,
-    strict: bool,
+    pub(crate) views: Option<crate::Library>,
     generation: StreamId,
     parent: Key,
     revision: u64,
@@ -123,10 +123,15 @@ impl Default for RenderSession {
 }
 impl RenderSession {
     pub fn new() -> Self {
-        Self {
-            strict: true,
-            ..Self::with_library(catalog::library())
-        }
+        Self::from_registry(crate::Library::default())
+    }
+    pub(crate) fn from_registry(views: crate::Library) -> Self {
+        let mut session = Self::with_library(views.parser().clone());
+        session.views = Some(views);
+        session
+    }
+    pub(crate) fn stream_id(&self) -> StreamId {
+        self.generation
     }
     /// Supply a different parser contract (e.g. the official conformance library).
     /// Only the native component kinds in `catalog` have views.
@@ -137,7 +142,7 @@ impl RenderSession {
         let generation = fresh();
         Self {
             library,
-            strict: false,
+            views: None,
             generation,
             parent: Key(generation.0),
             revision: 0,
@@ -329,10 +334,10 @@ impl RenderSession {
                 }
             }
         }
-        let id = format!("{}@{}", catalog::ID, catalog::VERSION);
+        let id = self.views.as_ref().map(crate::Library::identity);
         history::encode(
             self.source(),
-            self.strict.then_some(id.as_str()),
+            id.as_deref(),
             Some(&json!({"formState":state})),
             self.phase == Phase::Finished,
         )
@@ -343,16 +348,15 @@ impl RenderSession {
             return self.overflow();
         }
         let msg = history::decode(text);
-        let expected = format!("{}@{}", catalog::ID, catalog::VERSION);
-        if msg
-            .library
-            .as_deref()
-            .is_some_and(|id| !self.strict || (id != catalog::ID && id != expected))
-            || msg
-                .library_version
-                .as_deref()
-                .is_some_and(|v| v != catalog::VERSION)
-        {
+        if msg.library.as_deref().is_some_and(|id| {
+            self.views
+                .as_ref()
+                .is_none_or(|lib| id != lib.id() && id != lib.identity())
+        }) || msg.library_version.as_deref().is_some_and(|version| {
+            self.views
+                .as_ref()
+                .is_none_or(|lib| version != lib.version())
+        }) {
             self.detach();
             self.phase = Phase::Cancelled;
             self.publish(vec![Issue::new(
@@ -416,7 +420,7 @@ impl RenderSession {
         let root = evaluation
             .root()
             .map(|e| Node::root(self.parent, e, revision));
-        match Mount::build(root, &self.mount, &self.edits, self.strict) {
+        match Mount::build(root, &self.mount, &self.edits, self.views.as_ref()) {
             Ok(next) => {
                 self.widgets.sync(&next);
                 self.mount = next;

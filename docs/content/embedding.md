@@ -1,81 +1,74 @@
 ---
 title: Embed a response
-description: Keep one RenderSession per reply in your app state. The session owns the program, widget state, validation and pending events.
+description: Render an OpenUI response alongside your own Rune state and receive actions without handing the model control of your app.
 sidebar:
   icon: panels-top-left
 ---
 
-## Mount a Rune view
+## Store a renderer in your app
 
-Start in the [repository checkout](/quickstart). Save this as `examples/counter.rs`. It uses the `rune` and `kit` re-exports from `openui_rune`, so the views and the renderer share the same types.
+After [installing the crate](/quickstart), use `Renderer::view` when the renderer is your entire application state. If you already have an app, add a `Renderer` field instead. `Renderer::embed` uses the system theme and mounts the select overlays for you.
 
-```rust examples/counter.rs
-use openui_rune::{
-    RenderSession, render,
-    kit::{self, Kit},
-    rune::{self, AppSpec, Cx, El, col},
-};
+```rust src/main.rs
+use openui_rune::{Renderer, rune::{self, AppSpec, Cx, El}};
 
 struct App {
-    reply: RenderSession,
+    reply: Renderer,
+    accepted: bool,
 }
 
 fn init() -> App {
-    let mut reply = RenderSession::new();
-    reply.replace(include_str!("tickets.oui"));
-    App { reply }
+    let mut reply = Renderer::default();
+    reply.set_source(r#"root = Stack([confirm])
+confirm = Button("Accept", @ToAssistant("Accepted"))"#);
+    App { reply, accepted: false }
 }
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {
-    let kit = Kit::neutral(cx.system_dark());
-    let mut overlays = Vec::new();
-    let response = render(
-        app, &kit, &mut overlays,
-        |app| &app.reply,
-        |app| &mut app.reply,
-    );
-    let body = col().w_full().h_full().fill(kit.c.page)
-        .padding(24.).child(response);
-    kit::root(body, overlays)
+    if app.accepted {
+        return rune::text("Accepted");
+    }
+    Renderer::embed(app, cx, |s| &s.reply, |s| &mut s.reply)
 }
 
 fn main() {
     rune::run(AppSpec::<App> {
         poll: Some(|app, _, _| {
             for event in app.reply.drain_events() {
-                println!("{}: {}", event.kind, event.human_friendly_message);
+                if event.kind == "continue_conversation" && event.human_friendly_message == "Accepted" {
+                    app.accepted = true;
+                    return true;
+                }
             }
             false
         }),
-        ..AppSpec::new("Tickets", (520., 540.), init, view)
+        ..AppSpec::new("Review", (400., 240.), init, view)
     });
 }
 ```
 
-```sh
-cargo run --locked --example counter
+Press **Accept**. The button emits a message, the host changes its local state, and returning `true` requests a redraw. This example changes only the label. Never treat model-generated text as authorization to perform a real transaction.
+
+## Keep the same reply across frames
+
+- Initialize once. `set_source` loads a **new** response and clears previous edits. Don't call it in `view`.
+- Keep both accessors pointed at the same response. Use stable IDs rather than changing indices if replies can reorder.
+- For a partial reply, [stream deltas](/streaming). Check `diagnostics()` for recoverable issues even when `set_source` returns `true`.
+- Call `drain_events()` after interactions. For permissions, forms and tools see [Actions and forms](/actions).
+
+## Share your theme and overlay layer
+
+When multiple replies share one window, use the low-level `render` function and collect all overlays into one vector. This version replaces the `view` above:
+
+```rust
+fn view(app: &App, cx: &mut Cx<App>) -> El {
+    use openui_rune::{kit, render};
+    let theme = kit::Kit::neutral(cx.system_dark());
+    let mut layers = Vec::new();
+    let body = render(app, &theme, &mut layers,
+        |s| s.reply.session(), |s| s.reply.session_mut());
+    kit::root(body, layers)
+}
 ```
 
-Choose **Add guest**, then **Confirm selection**. The first button updates the UI locally. The second prints `continue_conversation: Passes selected: 3` in your terminal.
-
-## Keep state across frames
-
-- **Initialize once.** `replace` loads a complete response and resets edits. Calling it inside `view` would overwrite the user's changes on every frame.
-- **Use matching accessors.** The first closure reads a session for drawing. The second lets Rune's input handlers mutate that same session. In a conversation, give each mounted reply its own stable identity.
-- **Keep overlays above the body.** Pass one overlay vector through the render calls in the frame, then hand it to `kit::root`. A select menu uses this layer to float above nearby content.
-- **Drain events in the host.** `drain_events()` takes all queued events. The example returns `false` because printing doesn't change the view. If you display an event in your app, update your state and return `true` to request a redraw.
-
-The [standalone renderer](https://github.com/Aniket-508/openui-rune/blob/main/examples/renderer.rs) adds a scrolling body and displays diagnostics. The [chat example](https://github.com/Aniket-508/openui-rune/blob/main/examples/chat.rs) feeds the view one line at a time.
-
-## Use a separate crate
-
-`openui-rune` is a source dependency, not a published crates.io package. For sibling checkouts, add this entry to your app's manifest:
-
-```toml Cargo.toml
-[dependencies]
-openui-rune = { path = "../openui-rune" }
-```
-
-Copy the `[patch.crates-io]` section from the [renderer manifest](https://github.com/Aniket-508/openui-rune/blob/main/Cargo.toml) into your **workspace root** manifest. Cargo only applies patches from the root. Use the re-exported `openui_rune::rune` or match the pinned Rune revision in that manifest.
-
-The example above resolves `tickets.oui` relative to its Rust file. Copy the [program](https://github.com/Aniket-508/openui-rune/blob/main/examples/tickets.oui) next to your file, or replace `include_str!` with the response text your app receives. For a reply that arrives in parts, use the [streaming API](/streaming).
+`session()` exposes the underlying `RenderSession`. Use `session_mut()` for history, editing and host-managed tools. The [standalone viewer](https://github.com/Aniket-508/openui-rune/blob/main/examples/renderer.rs) shows scrolling and diagnostic messages. The [chat inspector](https://github.com/Aniket-508/openui-rune/blob/main/examples/chat.rs) shows the source and current state alongside the response.

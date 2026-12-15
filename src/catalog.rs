@@ -37,13 +37,19 @@ kinds! {
     Select, SelectItem, Tabs, TabItem, Table, Col, BarChart, Series,
 }
 
-static LIBRARY: LazyLock<Library> = LazyLock::new(|| {
+static LIBRARY: LazyLock<Library> =
+    LazyLock::new(|| build(&[]).expect("invalid Rune component catalog"));
+
+pub(crate) fn build(custom: &[ComponentDef]) -> Result<Library, openui::LibraryError> {
     let mut builder = Library::builder().root(Kind::Stack.name());
     for &kind in Kind::ALL {
-        builder = builder.component(kind.definition());
+        builder = builder.component(kind.definition(custom));
     }
-    builder.build().expect("invalid Rune component catalog")
-});
+    for def in custom {
+        builder = builder.component(def.clone());
+    }
+    builder.build()
+}
 
 /// A cheap handle to the validated definitions, shared across response sessions.
 pub fn library() -> Library {
@@ -54,9 +60,9 @@ fn slot<const N: usize>(kinds: [Kind; N]) -> Type {
     Type::components(kinds.map(Kind::name))
 }
 
-fn content() -> Type {
+fn content(custom: &[ComponentDef]) -> Type {
     use Kind::*;
-    Type::list(slot([
+    let builtins = [
         Stack,
         Card,
         TextContent,
@@ -69,7 +75,13 @@ fn content() -> Type {
         Tabs,
         Table,
         BarChart,
-    ]))
+    ];
+    Type::list(Type::components(
+        builtins
+            .into_iter()
+            .map(|kind| kind.name().to_owned())
+            .chain(custom.iter().map(|def| def.name().to_owned())),
+    ))
 }
 
 // The first choice is the default. Button.type is contextual, not a fixed choice.
@@ -100,7 +112,7 @@ fn rules() -> Param {
 }
 
 impl Kind {
-    fn definition(self) -> ComponentDef {
+    fn definition(self, custom: &[ComponentDef]) -> ComponentDef {
         use Kind::*;
         use Type::{Boolean, Number, String};
         let component = |description| ComponentDef::new(self.name(), description);
@@ -109,10 +121,10 @@ impl Kind {
             Stack | Card => {
                 let container = if self == Stack {
                     component("Page root or nested layout. Defaults to a column; use row for horizontal content.")
-                        .param(Param::required("children", content()))
+                        .param(Param::required("children", content(custom)))
                 } else {
                     component("Group related content. Use clear for an unframed group.")
-                        .param(Param::required("children", content()))
+                        .param(Param::required("children", content(custom)))
                         .param(choice("variant", ["card", "clear"]))
                 };
                 container
@@ -163,7 +175,7 @@ impl Kind {
             TabItem => component("Inside Tabs only. Use a stable unique value and a short trigger label.")
                 .param(Param::required("value", String))
                 .param(Param::required("trigger", String))
-                .param(Param::required("content", content())),
+                .param(Param::required("content", content(custom))),
             Table => component("Compare rows of data. All columns should have equal length.")
                 .param(Param::required("columns", Type::list(slot([Col])))),
             Col => component("Inside Table only. Provide one cell per row in row order.")
@@ -198,15 +210,22 @@ impl Kind {
 
     /// The runtime checks for a component, but leaves named slot membership to the host.
     pub fn accepts(self, slot: &str, child: Kind) -> bool {
-        let Some(param) = self.param(slot) else {
-            return false;
-        };
-        let ty = match param.ty() {
-            Type::List(item) => item.as_ref(),
-            ty => ty,
-        };
-        matches!(ty, Type::Component(names) if names.iter().any(|name| name == child.name()))
+        accepts(&LIBRARY, self.name(), slot, child.name())
     }
+}
+
+pub(crate) fn accepts(lib: &Library, parent: &str, slot: &str, child: &str) -> bool {
+    let Some(param) = lib
+        .component(parent)
+        .and_then(|c| c.params().iter().find(|p| p.name() == slot))
+    else {
+        return false;
+    };
+    let ty = match param.ty() {
+        Type::List(item) => item.as_ref(),
+        ty => ty,
+    };
+    matches!(ty, Type::Component(names) if names.iter().any(|name| name == child))
 }
 
 fn reference(name: &str) -> Json {
@@ -270,12 +289,16 @@ fn object_schema(params: &[Param]) -> Json {
 /// The versioned OpenUI LibrarySpec for `generateSystemPrompt` on the server.
 /// Preserve insertion order when transporting it: property order defines the ABI.
 pub fn spec() -> Json {
+    export(&LIBRARY, ID, VERSION)
+}
+
+pub(crate) fn export(library: &Library, id: &str, version: &str) -> Json {
     let mut spec = json!({
-        "id": ID, "version": VERSION, "root": LIBRARY.root(),
+        "id": id, "version": version, "root": library.root(),
         "schema": {"type": "object", "properties": {}, "$defs": {}, "functions": {}, "actions": {}},
         "components": {}, "functions": {}, "actions": {},
     });
-    for component in LIBRARY.components() {
+    for component in library.components() {
         let name = component.name();
         let mut def = object_schema(component.params());
         def["description"] = Json::from(component.description());

@@ -1,8 +1,60 @@
 # OpenUI for Rune
 
-**Chat replies you can interact with, rendered in native Rust.** [OpenUI Lang](https://www.openui.com/docs/openui-lang/syntax) streams in as text. [Rune](https://github.com/anomalyco/rune) draws the controls as they arrive. No browser, webview, or JavaScript runtime in the desktop app.
+**Render [OpenUI Lang](https://www.openui.com/docs/openui-lang/syntax) in your [Rune](https://github.com/anomalyco/rune) app.** `openui-rune` is a Rust library for complete or streaming responses. Use 16 built-in components or register your own native views. Desktop rendering needs no webview, JavaScript runtime or API key.
 
 [**Open the playground**](https://openui-rune.vercel.app/playground/) · [Documentation](https://openui-rune.vercel.app/) · [Watch the 25-second demo (MP4)](media/demo.mp4?raw=true) · [Run it locally](#run-it-locally)
+
+## Install
+
+Already using Rune at revision `700d8b3` with its workspace patches? Add the renderer:
+
+```sh
+cargo add openui-rune --git https://github.com/Aniket-508/openui-rune --tag v0.2.0
+```
+
+**New project?** Copy the [starter manifest](starter/Cargo.toml) or follow the [installation guide](https://openui-rune.vercel.app/quickstart). Rune is pre-release: Cargo doesn't inherit its five `[patch.crates-io]` entries from dependencies. Your workspace root needs the [same patches and Rune revision](starter/Cargo.toml). Use `openui_rune::rune` and `openui_rune::kit` to avoid mismatched types. This release installs from Git, not crates.io.
+
+## Render a response
+
+```rust
+use openui_rune::{Renderer, rune::{self, AppSpec}};
+
+fn init() -> Renderer {
+    let mut ui = Renderer::default();
+    ui.set_source(r#"root = Stack([title, add])
+$count = 0
+title = TextContent("Guests: " + $count)
+add = Button("Add guest", @Set($count, $count + 1))"#);
+    ui
+}
+
+fn main() {
+    rune::run(AppSpec::new("Guests", (400., 240.), init, Renderer::view));
+}
+```
+
+Keep one renderer per reply, not per frame. Call `begin()`, `push(delta)` and `finish()` for an ordered stream. Use `drain_events()` in your host to handle submissions and `diagnostics()` to inspect problems. For concurrent producers, use [stream IDs](https://openui-rune.vercel.app/streaming).
+
+## Register a native component
+
+```rust
+use openui_rune::{ComponentDef, Library, Param, Renderer, Type, rune};
+
+let mut library = Library::default();
+library.register(
+    ComponentDef::new("Badge", "Display a status")
+        .param(Param::required("label", Type::String)),
+    |props, kit| rune::text(props.string("label")).font(kit.ty.ui),
+).unwrap();
+
+let spec = library.spec(); // Send this ordered LibrarySpec to your prompt generator.
+let mut ui = Renderer::new(library);
+ui.set_source(r#"root = Stack([Badge("Ready")])"#);
+```
+
+The [standalone app](starter/src/main.rs) uses only the Git dependency. Its custom view reacts to local state and a button sends the current value to Rust. See [custom components](https://openui-rune.vercel.app/custom-components) and [embedding in larger apps](https://openui-rune.vercel.app/embedding).
+
+## Demo
 
 [![Native chat demo: the weekly orders chart streams in, switches to East coast, then shows the same data as a table. The OpenUI source and live region binding are visible alongside it.](media/preview.gif)](media/demo.mp4?raw=true)
 
@@ -42,13 +94,9 @@ total = TextContent("Total: $" + $guests * 24, "large-heavy")
 add = Button("Add guest", @Set($guests, $guests + 1))
 ```
 
-## Embed it in a Rune app
+## Runtime and host responsibilities
 
-- **Stream:** Keep one `RenderSession` per response. Call `begin()`, `push(id, delta)` for each chunk, then `finish(id)`. Use `replace(source)` for a complete response.
-- **Render:** Mount `openui_rune::render` in a Rune view. See the [minimal host](examples/renderer.rs) or the [chat and source inspector](examples/chat.rs).
-- **Handle actions:** Read `drain_events()` in the host. Tools are disabled by default. The host owns permissions, network requests, and any real-world effects.
-
-See the [component catalog](src/catalog.rs) for the supported controls.
+`Renderer` uses the [bundled Rust runtime](vendor/openui/Cargo.toml). You don't need to install a separate language crate. For custom Kit themes or shared overlays, pass `session()` and `session_mut()` through the low-level `render` accessors. See the [standalone viewer](examples/renderer.rs) and [chat inspector](examples/chat.rs). Tools are disabled by default. The host owns model requests, authorization, storage and real-world effects.
 
 ## Build the docs and web playground
 

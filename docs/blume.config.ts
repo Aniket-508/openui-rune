@@ -16,7 +16,7 @@ export default defineConfig({
     cta: { label: "Playground", href: "/playground/" },
     sidebar: [
       { label: "Get started", items: ["/", "/quickstart"] },
-      { label: "Rust integration", items: ["/embedding", "/streaming", "/actions"] },
+      { label: "Rust integration", items: ["/embedding", "/custom-components", "/streaming", "/actions"] },
       { label: "Reference", items: ["/components"] },
     ],
   },

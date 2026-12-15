@@ -1,0 +1,94 @@
+use crate::{HostEvent, Issue, Library, RenderSession, StreamId, kit, render};
+use rune::{Cx, El};
+
+/// State for one interactive reply. Keep it alive across Rune frames.
+///
+/// ```
+/// use openui_rune::Renderer;
+/// let mut ui = Renderer::default();
+/// ui.begin();
+/// assert!(ui.push("root = Stack([greeting])\n"));
+/// assert!(ui.push("greeting = TextContent(\"Hello\")"));
+/// assert!(ui.finish());
+/// assert!(ui.diagnostics().is_empty());
+/// ```
+#[derive(Default)]
+pub struct Renderer {
+    session: RenderSession,
+}
+
+impl Renderer {
+    /// Share a registered library across independent renderers by cloning it.
+    pub fn new(library: Library) -> Self {
+        Self {
+            session: RenderSession::from_registry(library),
+        }
+    }
+
+    /// Load a new response. Recoverable problems are reported through `diagnostics`.
+    pub fn set_source(&mut self, source: &str) -> bool {
+        self.session.replace(source)
+    }
+
+    /// Start a fresh response. For overlapping producers, use the returned id
+    /// with `session_mut().push(id, delta)` and `session_mut().finish(id)`.
+    pub fn begin(&mut self) -> StreamId {
+        self.session.begin()
+    }
+
+    /// Append a decoded text delta from the current ordered stream.
+    pub fn push(&mut self, delta: &str) -> bool {
+        self.session.push(self.session.stream_id(), delta)
+    }
+
+    pub fn finish(&mut self) -> bool {
+        self.session.finish(self.session.stream_id())
+    }
+
+    pub fn cancel(&mut self) -> bool {
+        self.session.cancel(self.session.stream_id())
+    }
+
+    pub fn drain_events(&mut self) -> Vec<HostEvent> {
+        self.session.drain_events()
+    }
+
+    pub fn diagnostics(&self) -> &[Issue] {
+        self.session.diagnostics()
+    }
+
+    pub fn session(&self) -> &RenderSession {
+        &self.session
+    }
+
+    /// Access token-checked streaming, edits, history and host-authorized tools.
+    pub fn session_mut(&mut self) -> &mut RenderSession {
+        &mut self.session
+    }
+
+    /// Use directly as the view function in `AppSpec::new`.
+    pub fn view(&self, cx: &mut Cx<Self>) -> El {
+        Self::embed(self, cx, |s| s, |s| s)
+    }
+
+    /// Mount a reply stored in larger application state. The two accessors must
+    /// always point to the same reply. For shared overlays or custom Kit themes
+    /// use [`crate::render`] instead.
+    pub fn embed<S: 'static>(
+        state: &S,
+        cx: &mut Cx<S>,
+        read: impl Fn(&S) -> &Self + Copy + 'static,
+        write: impl Fn(&mut S) -> &mut Self + Copy + 'static,
+    ) -> El {
+        let theme = kit::Kit::neutral(cx.system_dark());
+        let mut overlays = Vec::new();
+        let content = render(
+            state,
+            &theme,
+            &mut overlays,
+            move |s| read(s).session(),
+            move |s| write(s).session_mut(),
+        );
+        kit::root(content.w_full().fill(theme.c.page), overlays)
+    }
+}

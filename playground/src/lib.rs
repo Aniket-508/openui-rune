@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use openui_rune::{
-    RenderSession, StreamId,
+    Renderer,
     kit::{self, Kit},
     render,
     rune::{App, AppHandle, AppSpec, CpuFirst, Cx, El, ScrollSpec, col},
@@ -12,8 +12,7 @@ use wasm_bindgen::prelude::*;
 
 #[derive(Default)]
 struct Preview {
-    session: RenderSession,
-    stream: Option<StreamId>,
+    renderer: Renderer,
 }
 
 thread_local! {
@@ -36,13 +35,21 @@ fn publish(name: &str, detail: impl serde::Serialize) {
 fn view(preview: &Preview, _: &mut Cx<Preview>) -> El {
     let kit = Kit::neutral(false);
     let mut overlays = Vec::new();
-    let response = render(preview, &kit, &mut overlays, |s| &s.session, |s| &mut s.session);
+    let response = render(
+        preview,
+        &kit,
+        &mut overlays,
+        |s| s.renderer.session(),
+        |s| s.renderer.session_mut(),
+    );
     let body = col()
         .w_full()
         .h_full()
         .fill(kit.c.page)
         .padding(16.)
-        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
         .child(response);
     kit::root(body, overlays)
 }
@@ -51,10 +58,10 @@ fn view(preview: &Preview, _: &mut Cx<Preview>) -> El {
 pub fn start() {
     let spec = AppSpec {
         poll: Some(|s: &mut Preview, _, _| {
-            if let Some(issues) = s.session.take_diagnostics() {
+            if let Some(issues) = s.renderer.session_mut().take_diagnostics() {
                 publish("rune-diagnostics", issues);
             }
-            for event in s.session.drain_events() {
+            for event in s.renderer.drain_events() {
                 publish("rune-action", event);
             }
             false
@@ -73,7 +80,11 @@ pub fn start() {
                 emit("rune-ready", "null");
             }
         });
-    APP.with(|cell| cell.set(app.handle()).ok().expect_throw("Rune is already running"));
+    APP.with(|cell| {
+        cell.set(app.handle())
+            .ok()
+            .expect_throw("Rune is already running")
+    });
     app.run();
 }
 
@@ -89,30 +100,27 @@ fn update(f: impl FnOnce(&mut Preview) + Send + 'static) {
 #[wasm_bindgen]
 pub fn replace(source: String) {
     update(move |s| {
-        s.stream = None;
-        s.session.replace(&source);
+        s.renderer.set_source(&source);
     });
 }
 
 #[wasm_bindgen]
 pub fn begin() {
-    update(|s| s.stream = Some(s.session.begin()));
+    update(|s| {
+        s.renderer.begin();
+    });
 }
 
 #[wasm_bindgen]
 pub fn push(chunk: String) {
     update(move |s| {
-        if let Some(id) = s.stream {
-            s.session.push(id, &chunk);
-        }
+        s.renderer.push(&chunk);
     });
 }
 
 #[wasm_bindgen]
 pub fn finish() {
     update(|s| {
-        if let Some(id) = s.stream.take() {
-            s.session.finish(id);
-        }
+        s.renderer.finish();
     });
 }

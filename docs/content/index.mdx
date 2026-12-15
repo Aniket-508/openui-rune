@@ -1,10 +1,20 @@
 ---
 title: OpenUI for Rune
-description: Turn a text response into native Rust controls. Rune draws each part as it arrives, then handles edits and calculations locally.
+description: Add streaming, interactive OpenUI Lang responses to your Rune app. Use the 16 built-in components or register native views from your own design system.
 sidebar:
   label: Overview
   icon: book-open
 ---
+
+## Install the renderer
+
+Already using the [compatible Rune revision and workspace patches](/quickstart)? Run this in your app:
+
+```sh
+cargo add openui-rune --git https://github.com/Aniket-508/openui-rune --tag v0.2.0
+```
+
+Starting from scratch? [Create a Rust app](/quickstart) with the complete manifest, or [embed the renderer](/embedding) in existing state. Cargo fetches the renderer and its bundled language runtime. You don't have to clone the demo repository.
 
 <a class="pass not-prose" href="/playground/" data-astro-reload="">
   <span class="label">Open playground <span aria-hidden="true">→</span></span>
@@ -32,7 +42,8 @@ add = Button("Add guest", @Set($guests, $guests + 1))
 
 ## Choose a starting point
 
-- [Quickstart](/quickstart) — run the desktop chat or open your own `.oui` file.
+- [Quickstart](/quickstart) — install the dependency and run a standalone Rune app.
+- [Custom components](/custom-components) — register a native view and export its model-facing schema.
 - [Embed a response](/embedding) — mount a session in a Rune view and collect its events.
 - [Stream a response](/streaming) — handle partial text, cancellation and edits.
 - [Actions and forms](/actions) — validate fields and inspect the submitted payload.
