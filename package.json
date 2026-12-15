@@ -1,0 +1,13 @@
+{
+  "name": "openui-rune",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "changeset": "changeset",
+    "version-packages": "changeset version && node scripts/version.mjs --write && npm install --package-lock-only --ignore-scripts --no-audit --no-fund",
+    "check-version": "node scripts/version.mjs"
+  },
+  "devDependencies": {
+    "@changesets/cli": "3.2.0"
+  }
+}

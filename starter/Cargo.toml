@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-openui-rune = { git = "https://github.com/Aniket-508/openui-rune", tag = "v0.2.0" }
+openui-rune = { git = "https://github.com/Aniket-508/openui-rune", tag = "v0.1.0" }
 
 # Rune is pre-release. These overrides belong at the consuming workspace root.
 [patch.crates-io]
