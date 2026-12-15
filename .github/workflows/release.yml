@@ -4,10 +4,8 @@ name: Release
 # the "Release (main)" PR. Merging that PR tags vX.Y.Z and creates the GitHub
 # release from CHANGELOG.md.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  push:
+    branches: [sampo-e2e]
 
 permissions:
   contents: write
@@ -15,31 +13,29 @@ permissions:
   actions: write
 
 concurrency:
-  group: release
+  group: release-e2e
   cancel-in-progress: false
 
 env:
-  RELEASE_BRANCH: release/main
+  RELEASE_BRANCH: release/sampo-e2e
 
 jobs:
   release:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
       - name: Prepare the release PR or publish
         uses: bruits/sampo/crates/sampo-github-action@54759656ab72a4667ec0d3d4a5bace03eb5d6006 # npm-sampo-v0.27.0
         with:
           command: auto
-          base-branch: main
+          base-branch: sampo-e2e
           pr-branch: ${{ env.RELEASE_BRANCH }}
           create-github-release: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SAMPO_RELEASE_BRANCH: main
+          SAMPO_RELEASE_BRANCH: sampo-e2e
       # Sampo bumps Cargo.toml, Cargo.lock and CHANGELOG.md. Move the Git tag in
       # the starter and install docs to match, then run CI on the PR, since
       # pushes made with GITHUB_TOKEN don't trigger workflows by themselves.
