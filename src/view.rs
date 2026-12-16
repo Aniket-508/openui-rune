@@ -5,12 +5,14 @@ use crate::{
     mount::{Control, Key, Mount, Node, Read, binding, items, string},
 };
 use openui_lang::{Element, Value, js};
-use rune::{Color, El, Shape, Span, TextEdit, TextStyle, Tx, canvas, col, rich, row, text};
+use rune::{
+    Color, El, Shadow, Shape, Span, TextEdit, TextStyle, Tx, canvas, col, el, icon, rich, row, text,
+};
 use rune_kit_core::{
-    Accordion, AccordionItem, Badge, BadgeVariant, BarChart, Button, ButtonVariant, Callout,
-    CalloutVariant, Card, Cell, Checkbox, ControlSize, Divider, Field, Kit, LineChart, ListRow,
-    RadioGroup, RadioItem, SegmentedControl, Select, SelectOption, Switch, Table, TableColumn,
-    TableState, TextArea, TextInput,
+    BarChart, Button, ButtonSkin, ButtonVariant, Cell, Checkbox, Collapsible, ControlSize, Divider,
+    Field, IconButton, IconButtonVariant, Kit, LineChart, ListRow, RadioGroup, RadioItem,
+    SegmentedControl, Select, SelectOption, Switch, Table, TableColumn, TableState, TableStyle,
+    TextArea, TextInput, glyphs,
 };
 use std::{borrow::Cow, collections::HashMap, rc::Rc};
 
@@ -39,7 +41,11 @@ impl Widgets {
         }
         self.tables.retain(|k, _| mount.tables.contains(k));
         for &k in &mount.tables {
-            self.tables.entry(k).or_default();
+            // The state's key must be the table element's: it finds its viewport's width
+            // under it to share that width among the flex columns.
+            self.tables
+                .entry(k)
+                .or_insert_with(|| TableState::new().key(k.id()));
         }
         if self.open.is_some_and(|k| !mount.fields.contains_key(&k)) {
             self.open = None;
@@ -120,13 +126,12 @@ impl<
                 surface(body, string(e, "variant"), k)
             }
             Kind::CardHeader => {
-                let mut header = col().gap(2.).w_full().min_w(0.);
+                let mut header = col().gap(4.).w_full().min_w(0.);
                 if let Some(title) = e.props.get("title").and_then(Value::as_str) {
-                    let style = TextStyle::new(k.text_size(16.), 620.).lh(k.text_size(22.));
-                    header = header.child(paragraph(title, style, k.c.text_base));
+                    header = header.child(paragraph(title, heading(k, 16.), k.c.text_base));
                 }
                 if let Some(subtitle) = e.props.get("subtitle").and_then(Value::as_str) {
-                    header = header.child(paragraph(subtitle, k.ty.small, k.c.text_muted));
+                    header = header.child(paragraph(subtitle, k.ty.text_small, k.c.text_muted));
                 }
                 header
             }
@@ -134,8 +139,8 @@ impl<
                 let style = match string(e, "size") {
                     "small" => k.ty.small,
                     "small-heavy" => k.ty.small_medium,
-                    "large" => TextStyle::new(k.text_size(18.), 440.).lh(k.text_size(25.)),
-                    "large-heavy" => TextStyle::new(k.text_size(22.), 650.).lh(k.text_size(29.)),
+                    "large" => TextStyle::new(k.text_size(18.), 400.).lh(k.text_size(26.)),
+                    "large-heavy" => heading(k, 22.),
                     _ => k.ty.body,
                 };
                 paragraph(string(e, "text"), style, k.c.text_base)
@@ -155,23 +160,23 @@ impl<
                 if binding.is_some() && shown != Some(true) {
                     return col();
                 }
-                let variant = match string(e, "variant") {
-                    "warning" => CalloutVariant::Warning,
-                    "error" => CalloutVariant::Danger,
-                    "success" => CalloutVariant::Success,
-                    "neutral" => CalloutVariant::Neutral,
-                    _ => CalloutVariant::Info,
-                };
-                let mut callout = Callout::new()
-                    .variant(variant)
-                    .title(string(e, "title"))
-                    .description(string(e, "description"));
+                let mut alert = alert(e, k);
                 if let Some(name) = binding.filter(|_| s.active()) {
-                    callout = callout.on_close(move |state: &mut S| {
-                        write(state).set_binding(&name, Value::Bool(false));
-                    });
+                    alert = alert.child(
+                        IconButton::new(k.glyph.close)
+                            .variant(IconButtonVariant::Ghost)
+                            .control_size(ControlSize::Small)
+                            .label(rune::labels::label(rune::Label::Close))
+                            .on_press(move |state: &mut S, _: &mut Tx| {
+                                write(state).set_binding(&name, Value::Bool(false));
+                            })
+                            .build(k)
+                            .key("close")
+                            .mt(-6.)
+                            .mr(-8.),
+                    );
                 }
-                callout.build(k).w_full()
+                alert
             }
             Kind::Image => {
                 // Rune has no URL image loader; show a framed placeholder named by alt.
@@ -261,7 +266,7 @@ impl<
             Kind::Button => {
                 let enabled = s.phase() == Phase::Finished
                     && s.mount.buttons.get(&key).is_some_and(|b| b.plan.is_some());
-                button(e, key, rev, enabled, write).build(k)
+                button(e, key, rev, enabled, write, k).build(k)
             }
             Kind::Tabs => {
                 let tabs: Vec<_> = node
@@ -294,25 +299,39 @@ impl<
                         }
                     })
                     .build(k);
+                // shadcn's TabsList hugs its triggers rather than spanning the row.
                 col()
                     .gap(12.)
-                    .child(picker)
+                    .child(row().w_full().min_w(0.).child(picker))
                     .child(self.draw(tabs[index], None))
             }
             Kind::TabItem | Kind::AccordionItem => {
                 self.children(col().gap(12.).w_full(), node, "content")
             }
             Kind::Accordion => {
+                // shadcn's Accordion: open rows divided by hairlines, a chevron at the end.
                 let open = s.mount.choices.get(&key).cloned().unwrap_or_default();
-                let mut accordion = Accordion::new();
-                for item in node.children("items") {
-                    if s.mount.hidden.contains(&item.key) {
-                        continue;
-                    }
+                let mut accordion = col().w_full().role("group");
+                let items = node
+                    .children("items")
+                    .filter(|i| !s.mount.hidden.contains(&i.key));
+                for (i, item) in items.enumerate() {
                     let value = string(item.e, "value").to_owned();
                     let expanded = !value.is_empty() && value == open;
-                    let mut section = AccordionItem::new(string(item.e, "trigger"))
-                        .expanded(expanded)
+                    let title = string(item.e, "trigger").to_owned();
+                    let mut section = Collapsible::new(title.clone(), expanded)
+                        .control_size(ControlSize::ExtraLarge)
+                        .arrow_always()
+                        .arrow_end()
+                        .title_with(move |font, color| {
+                            text(title)
+                                .key("title")
+                                .font(TextStyle {
+                                    weight: 500.,
+                                    ..font
+                                })
+                                .color(color)
+                        })
                         .disabled(!s.active())
                         .on_toggle(move |state: &mut S| {
                             let next = if expanded {
@@ -323,11 +342,17 @@ impl<
                             write(state).choose(key, next);
                         });
                     if expanded {
-                        section = section.child(self.draw(item, None).px(12.).py(12.));
+                        section = section.child(self.draw(item, None).pb(16.));
                     }
-                    accordion = accordion.item(section);
+                    accordion = accordion.child(
+                        col()
+                            .key(format!("item{i}"))
+                            .w_full()
+                            .border_sides([0., 0., 1., 0.], k.c.border_base)
+                            .child(section.build(k)),
+                    );
                 }
-                accordion.build(k)
+                accordion
             }
             Kind::Steps => {
                 let mut steps = col().gap(12.).w_full().role("list");
@@ -352,8 +377,8 @@ impl<
             Kind::Table => self.table(node),
             Kind::TagBlock => {
                 let mut tags = row().gap(6.).flex_wrap().w_full();
-                for tag in e.props.get("tags").and_then(Read::list).unwrap_or_default() {
-                    tags = tags.child(Badge::new(js::to_string(tag)).build(k));
+                for t in e.props.get("tags").and_then(Read::list).unwrap_or_default() {
+                    tags = tags.child(tag(&js::to_string(t), "secondary", k));
                 }
                 tags
             }
@@ -539,11 +564,27 @@ impl<
                         }
                         b.on_toggle(toggle).build(k)
                     } else {
-                        let mut b = Switch::new(on).label(title).disabled(!s.active());
+                        // shadcn's switch leads its label; Kit's trails it, so the switch keeps
+                        // the accessible name and the copy beside it is drawn here.
+                        let control = Switch::new(on)
+                            .label(title)
+                            .hide_label()
+                            .disabled(!s.active())
+                            .on_toggle(toggle)
+                            .build(k);
+                        let mut copy =
+                            col().gap(2.).grow(1.).shrink().min_w(0.).child(
+                                paragraph(title, k.ty.body_medium, k.c.text_base).a11y_hidden(),
+                            );
                         if let Some(d) = description {
-                            b = b.description(d);
+                            copy = copy.child(paragraph(d, k.ty.text_small, k.c.text_muted));
                         }
-                        b.on_toggle(toggle).build(k)
+                        row()
+                            .gap(12.)
+                            .w_full()
+                            .items_start()
+                            .child(control.mt(2.))
+                            .child(copy)
                     };
                     group = group.child(el);
                 }
@@ -564,7 +605,7 @@ impl<
         }
         if s.mount.buttons.contains_key(&key) {
             if let Some(label) = e.props.get("actionLabel").and_then(Value::as_str) {
-                item = item.trailing(text(label).font(k.ty.small).color(k.c.text_muted));
+                item = item.trailing_accessory(text(label).font(k.ty.small).color(k.c.text_muted));
             }
             item = item
                 .chevron()
@@ -617,9 +658,24 @@ impl<
         }
         let kit = Rc::new(self.kit.clone());
         let rev = s.revision();
+        // shadcn's Table: muted medium headers, hairlines between rows, no stripes or column rules.
+        let style = TableStyle {
+            row_height: self.kit.text_size(40.),
+            header_height: self.kit.text_size(40.),
+            cell_pad: 8.,
+            header_font: self.kit.ty.text_small_medium,
+            rule: Color::TRANSPARENT,
+            ..TableStyle::from_kit(self.kit)
+        };
+        let (row_height, header_height) = (style.row_height, style.header_height);
+        let rule = self.kit.c.border_base;
         let mut table = Table::new(
             move |state: &S| read(state).widgets.table(key),
-            move |state: &mut S| write(state).widgets.tables.entry(key).or_default(),
+            move |state: &mut S| {
+                (write(state).widgets.tables)
+                    .entry(key)
+                    .or_insert_with(|| TableState::new().key(key.id()))
+            },
             move |_| count,
             |_, i| Cow::Owned(i.to_string()),
         );
@@ -630,7 +686,7 @@ impl<
             if string(column.e, "type") == "number" {
                 col = col.align(rune::Align::End);
             }
-            table = table.column(col);
+            table = table.column(col.resizable(false));
         }
         table
             .cell(move |_, row, col| {
@@ -651,8 +707,7 @@ impl<
                     }) => {
                         let key = *key;
                         Cell::el(
-                            Button::new(label.clone())
-                                .variant(*variant)
+                            styled(Button::new(label.clone()), *variant, &kit)
                                 .control_size(*size)
                                 .disabled(!enabled)
                                 .on_press(move |state: &mut S, tx: &mut Tx| {
@@ -670,11 +725,12 @@ impl<
                     None => Cell::text(""),
                 }
             })
-            .zebra(true)
+            .row(move |_, _, r| r.border_sides([1., 0., 0., 0.], rule))
+            .style(style)
             .scroll_wide(true)
             .build(self.state, self.kit)
             .w_full()
-            .h(42. + (count.min(8) as f32) * 34.)
+            .h(header_height + 2. + (count.min(8) as f32) * row_height)
     }
 }
 
@@ -726,9 +782,24 @@ impl Cellish {
 fn button_variant(e: &Element) -> ButtonVariant {
     match (string(e, "type"), string(e, "variant")) {
         ("destructive", _) => ButtonVariant::Danger,
-        (_, "secondary") => ButtonVariant::Outline,
+        (_, "secondary") => ButtonVariant::Neutral,
         (_, "tertiary") => ButtonVariant::Ghost,
         _ => ButtonVariant::Contrast,
+    }
+}
+/// shadcn's buttons: primary solid without a sheen, outline secondary, ghost tertiary and a
+/// solid destructive button in the danger colour.
+fn styled(b: Button, variant: ButtonVariant, k: &Kit) -> Button {
+    match variant {
+        ButtonVariant::Danger => b.variant(ButtonVariant::Danger).skin(
+            ButtonSkin::for_variant(k, ButtonVariant::Contrast)
+                .fill(k.c.danger.fg)
+                .ink(k.c.bg_base)
+                .icon(k.c.bg_base)
+                .sheen(None),
+        ),
+        ButtonVariant::Contrast => b.variant(variant).skin_with(|s| s.sheen(None)),
+        _ => b.variant(variant),
     }
 }
 fn button<S: 'static>(
@@ -737,9 +808,9 @@ fn button<S: 'static>(
     rev: u64,
     enabled: bool,
     write: impl Fn(&mut S) -> &mut RenderSession + Copy + 'static,
+    k: &Kit,
 ) -> Button {
-    Button::new(string(e, "label"))
-        .variant(button_variant(e))
+    styled(Button::new(string(e, "label")), button_variant(e), k)
         .control_size(size(e))
         .disabled(!enabled)
         .on_press(move |state: &mut S, tx: &mut Tx| {
@@ -799,16 +870,95 @@ fn stack(e: &Element) -> El {
 /// The card, sunk and clear container variants shared by Card, MarkDownRenderer and SwitchGroup.
 fn surface(body: El, variant: &str, k: &Kit) -> El {
     match variant {
-        "card" => Card::new().child(body).build(k),
+        "card" => {
+            // shadcn's Card: a hairline frame and the raised elevation's soft drop. Its rings
+            // are left out; the border draws the edge.
+            let drop: Vec<Shadow> = k
+                .elevation
+                .raised
+                .iter()
+                .filter(|s| s.blur > 0.)
+                .copied()
+                .collect();
+            k.elevate(
+                col()
+                    .w_full()
+                    .min_w(0.)
+                    .padding(20.)
+                    .radius(k.radius.xl)
+                    .fill(k.c.bg_base)
+                    .border(1., k.c.border_base)
+                    .role("group")
+                    .child(body),
+                &drop,
+            )
+        }
         "sunk" => col()
             .w_full()
-            .px(16.)
-            .py(14.)
-            .radius(k.radius.lg)
+            .min_w(0.)
+            .padding(16.)
+            .radius(k.radius.xl)
             .fill(k.c.layer_01)
             .child(body),
         _ => body,
     }
+}
+/// Semibold, tightly tracked heading type at `size`.
+fn heading(k: &Kit, size: f32) -> TextStyle {
+    TextStyle::new(k.text_size(size), 600.)
+        .lh(k.text_size(size + 8.))
+        .tracking(-size * 0.025)
+}
+/// shadcn's Alert: a bordered card row with a status icon, a medium title and a muted
+/// description. Only errors take colour, the kit's danger colour.
+fn alert(e: &Element, k: &Kit) -> El {
+    let c = &k.c;
+    let (state, glyph) = match string(e, "variant") {
+        "error" => (Some(&c.danger), Some(k.glyph.circle_x)),
+        "warning" => (Some(&c.warning), Some(&glyphs::WARNING)),
+        "success" => (Some(&c.success), Some(&glyphs::CIRCLE_CHECK)),
+        "neutral" => (None, None),
+        _ => (Some(&c.info), Some(&glyphs::INFO)),
+    };
+    let error = string(e, "variant") == "error";
+    let (title_ink, icon_ink) = state.map_or((c.text_base, c.icon_base), |s| (s.fg, s.icon));
+    let (body_ink, border) = if error {
+        (c.danger.fg.alpha(c.danger.fg.a * 0.9), c.danger.border)
+    } else {
+        (c.text_muted, c.border_base)
+    };
+    let title = string(e, "title");
+    let mut root = row()
+        .role("note")
+        .w_full()
+        .items_start()
+        .gap(12.)
+        .px(16.)
+        .py(12.)
+        .radius(k.radius.lg)
+        .fill(c.bg_base)
+        .border(1., border);
+    if !title.is_empty() {
+        root = root.label(title);
+    }
+    if let Some(glyph) = glyph {
+        root = root.child(
+            el().key("icon")
+                .size(k.text_size(16.), k.text_size(20.))
+                .center()
+                .a11y_hidden()
+                .child(icon(glyph, k.text_size(16.)).color(icon_ink)),
+        );
+    }
+    let mut body = col().key("body").grow(1.).shrink().min_w(0.).gap(2.);
+    if !title.is_empty() {
+        body = body.child(paragraph(title, k.ty.body_medium, title_ink).key("title"));
+    }
+    let description = string(e, "description");
+    if !description.is_empty() {
+        body = body.child(paragraph(description, k.ty.text_small, body_ink).key("description"));
+    }
+    root.child(body)
 }
 fn paragraph(content: &str, style: TextStyle, color: Color) -> El {
     text(content)
@@ -854,16 +1004,35 @@ fn thumbnail(e: &Element, k: &Kit) -> El {
         .role("img")
         .label(alt)
 }
+/// shadcn's Badge: outline for neutral tags, secondary (muted) for the other statuses with
+/// their status ink, and the solid destructive badge for danger.
 fn tag(content: &str, variant: &str, k: &Kit) -> El {
-    let badge = Badge::new(content);
-    match variant {
-        "info" => badge.colors(k.c.info.bg, k.c.info.fg, Some(k.c.info.border)),
-        "success" => badge.variant(BadgeVariant::Success),
-        "warning" => badge.variant(BadgeVariant::Warning),
-        "danger" => badge.variant(BadgeVariant::Danger),
-        _ => badge,
-    }
-    .build(k)
+    let c = &k.c;
+    let (fill, ink, border) = match variant {
+        "danger" => (c.danger.fg, c.bg_base, c.danger.fg),
+        "neutral" => (Color::TRANSPARENT, c.text_base, c.border_base),
+        "info" => (c.layer_02, c.info.fg, c.layer_02),
+        "success" => (c.layer_02, c.success.fg, c.layer_02),
+        "warning" => (c.layer_02, c.warning.fg, c.layer_02),
+        _ => (c.layer_02, c.text_base, c.layer_02),
+    };
+    row()
+        .role("status")
+        .label(content)
+        .center()
+        .h(k.text_size(20.))
+        .px(8.)
+        .radius(k.radius.md)
+        .fill(fill)
+        .border(1., border)
+        .child(
+            text(content.to_owned())
+                .key("label")
+                .font(TextStyle::new(k.text_size(12.), 500.).lh(k.text_size(16.)))
+                .color(ink)
+                .single_line()
+                .a11y_hidden(),
+        )
 }
 fn code_block(language: &str, code: &str, k: &Kit) -> El {
     let mut block = col()
@@ -871,7 +1040,7 @@ fn code_block(language: &str, code: &str, k: &Kit) -> El {
         .gap(6.)
         .px(12.)
         .py(10.)
-        .radius(k.radius.md)
+        .radius(k.radius.lg)
         .fill(k.c.layer_01)
         .border(1., k.c.border_base)
         .role("code");
@@ -927,13 +1096,12 @@ fn markdown(src: &str, k: &Kit) -> El {
         let block = if trimmed.is_empty() {
             None
         } else if (1..=6).contains(&level) && trimmed[level..].starts_with(' ') {
-            let (size, weight) = match level {
-                1 => (22., 650.),
-                2 => (18., 620.),
-                _ => (16., 600.),
+            let size = match level {
+                1 => 22.,
+                2 => 18.,
+                _ => 16.,
             };
-            let style = TextStyle::new(k.text_size(size), weight).lh(k.text_size(size + 7.));
-            Some(inline(trimmed[level..].trim(), style, k))
+            Some(inline(trimmed[level..].trim(), heading(k, size), k))
         } else if matches!(trimmed, "---" | "***" | "___") {
             Some(Divider::horizontal().build(k))
         } else if let Some(item) = ["- ", "* ", "+ "]
@@ -950,8 +1118,8 @@ fn markdown(src: &str, k: &Kit) -> El {
             Some(
                 row()
                     .w_full()
-                    .pl(10.)
-                    .border_sides([0., 0., 0., 3.], k.c.border_strong)
+                    .pl(12.)
+                    .border_sides([0., 0., 0., 2.], k.c.border_base)
                     .child(inline(quote.trim(), k.ty.body, k).color(k.c.text_muted)),
             )
         } else {
@@ -1051,24 +1219,22 @@ fn inline(src: &str, style: TextStyle, k: &Kit) -> El {
         .shrink()
 }
 
+/// Greys that stay apart on the page: the kit's text colour mixed toward its surface in OKLab,
+/// strongest first, so any theme's charts stay monochrome.
 fn series_color(k: &Kit, i: usize) -> Color {
-    [
-        k.c.bg_accent,
-        k.c.success.icon,
-        k.c.warning.icon,
-        k.c.info.icon,
-        k.c.danger.icon,
-        k.c.text_muted,
-    ][i % 6]
+    const STEPS: [f32; 5] = [0., 0.6, 0.3, 0.8, 0.15];
+    let [a, b] = [k.c.text_base, k.c.bg_base].map(Color::to_oklab);
+    let t = STEPS[i % STEPS.len()];
+    Color::from_oklab(std::array::from_fn(|j| a[j] + (b[j] - a[j]) * t)).alpha(1.)
 }
 fn legend<'a>(names: impl Iterator<Item = &'a str>, k: &Kit) -> El {
-    let mut legend = row().gap(12.).flex_wrap().w_full();
+    let mut legend = row().gap(16.).flex_wrap().w_full();
     for (i, name) in names.enumerate() {
         legend = legend.child(
             row()
                 .gap(6.)
                 .items_center()
-                .child(col().size(10., 10.).radius(3.).fill(series_color(k, i)))
+                .child(col().size(8., 8.).radius(2.).fill(series_color(k, i)))
                 .child(text(name.to_owned()).font(k.ty.small).color(k.c.text_muted)),
         );
     }
@@ -1131,6 +1297,7 @@ fn bars(node: Node, kind: Kind, k: &Kit) -> El {
             let category = string(s.e, "category");
             let mut bars = BarChart::new(s.key.id())
                 .label(category)
+                .color(series_color(k, 0))
                 .bars(labels.iter().map(js::to_string).zip(values(s)));
             if horizontal {
                 bars = bars.horizontal();
@@ -1295,7 +1462,8 @@ fn lines(node: Node, k: &Kit) -> El {
         .and_then(Read::list)
         .unwrap_or_default();
     let mut chart = LineChart::new(node.key.id()).labels(labels.iter().map(js::to_string));
-    for s in node.children("series").filter(|i| i.e.name == "Series") {
+    let series = node.children("series").filter(|i| i.e.name == "Series");
+    for (i, s) in series.enumerate() {
         let values: Vec<f32> =
             s.e.props
                 .get("values")
@@ -1304,7 +1472,7 @@ fn lines(node: Node, k: &Kit) -> El {
                 .iter()
                 .map(number)
                 .collect();
-        chart = chart.series(string(s.e, "category"), values);
+        chart = chart.series_colored(string(s.e, "category"), values, series_color(k, i));
     }
     if let Some(h) = e.props.get("height").and_then(Read::num) {
         chart = chart.height(h.clamp(80., 800.) as f32);

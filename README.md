@@ -158,7 +158,7 @@ cargo run --locked --example chat
 
 | [Orders](examples/insights.oui) | [Sign up](examples/signup.oui) | [Tickets](examples/tickets.oui) |
 | :---: | :---: | :---: |
-| [![East coast chart showing 245 orders](media/orders.png)](media/orders.png) | [![Completed sign-up form with structured host event](media/signup.png)](media/signup.png) | [![Four demo night tickets with a calculated total of $96](media/tickets.png)](media/tickets.png) |
+| [![East coast orders: 245, shown as a daily table](media/orders.png)](media/orders.png) | [![Completed sign-up form with structured host event](media/signup.png)](media/signup.png) | [![Four demo night tickets with a calculated total of $96](media/tickets.png)](media/tickets.png) |
 | Choose a region: the data updates with no model call | Validation, then a typed host event | `$guests` and the total stay in sync |
 
 Open any `.oui` file in the standalone renderer, such as the [showcase](examples/showcase.oui) that uses every component family:

@@ -31,10 +31,10 @@ export default defineConfig({
   theme: {
     mode: "light",
     toggle: false,
-    background: "#fff9ed",
-    accent: "#b33310",
-    radius: "sm",
-    fonts: { mono: "jetbrains-mono" },
+    background: "#ffffff",
+    accent: "#18181b",
+    radius: "md",
+    fonts: { display: "inter", body: "inter", mono: "jetbrains-mono" },
   },
   markdown: { imageZoom: true, code: { wrap: true, icons: false } },
 });

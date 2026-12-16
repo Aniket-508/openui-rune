@@ -15,8 +15,10 @@ mod mount;
 mod registry;
 mod renderer;
 mod session;
+pub mod theme;
 mod tools;
 mod view;
+pub use theme::theme;
 pub use view::render;
 
 pub use component::{ComponentDef, Param, Type};

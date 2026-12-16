@@ -2,12 +2,13 @@
 use openui_rune::{
     HostEvent, RenderSession, StreamId,
     kit::{self, Kit},
-    render,
+    render, theme,
+    theme::zinc::*,
 };
 use regex::Regex;
 use rune::{
-    AppSpec, Color, Cx, El, ScrollSpec, Span, TextEdit, TextStyle, Tx, col, el, rich, row, text,
-    text_input,
+    AppSpec, Color, Cx, El, Icon, ScrollSpec, Shadow, Span, TextEdit, TextStyle, Tx, col, el, icon,
+    rich, row, text, text_input,
 };
 use std::{sync::LazyLock, time::Duration};
 
@@ -131,59 +132,65 @@ impl Chat {
     }
 }
 
-const INK: u32 = 0x171a32;
-const MUTED: u32 = 0x656a82;
-const VIOLET: u32 = 0x5e4ce5;
-const NIGHT: u32 = 0x17192c;
-const MINT: u32 = 0x68e7cd;
+/// The OpenUI dog, cut from the official wordmark.
+static OPENUI_MARK: Icon = Icon::svg("openui-mark", include_str!("openui-mark.svg"));
+
+fn c(rgb: u32) -> Color {
+    Color::srgb(rgb)
+}
 
 fn label(value: &str, size: f32, weight: f32, color: u32) -> El {
     text(value)
         .font(TextStyle::new(size, weight).lh(size + 6.))
-        .color(Color::srgb(color))
+        .color(c(color))
 }
 
-fn mark() -> El {
-    let mut logo = row()
+/// shadcn's shadow-xs: the one quiet drop shadow under controls.
+fn shadow_xs(e: El) -> El {
+    e.box_shadow(Shadow {
+        y: 1.,
+        blur: 2.,
+        color: Color::BLACK.alpha(0.05),
+        ..Shadow::default()
+    })
+}
+
+/// The dog in a small bordered circle, used as the assistant's avatar.
+fn avatar() -> El {
+    row()
         .size(32., 32.)
-        .radius(10.)
+        .radius(16.)
         .center()
-        .gap(2.)
-        .fill(Color::srgb(VIOLET));
-    for height in [9., 19., 13.] {
-        logo = logo.child(el().size(4., height).radius(2.).fill(Color::srgb(0xffffff)));
-    }
-    logo
+        .fill(c(0xffffff))
+        .border(1., c(Z200))
+        .child(icon(&OPENUI_MARK, 22.))
 }
 
 fn header(s: &Chat) -> El {
-    let mut tabs = row()
-        .center_y()
-        .gap(4.)
-        .padding(4.)
-        .radius(12.)
-        .fill(Color::srgb(0xedeff6));
+    let mut tabs = row().center_y().padding(3.).radius(10.).fill(c(Z100));
     for (i, sample) in EXAMPLES.iter().enumerate() {
         let active = i == s.selected;
-        tabs = tabs.child(
-            row()
-                .key(format!("demo-{i}"))
-                .role("button")
-                .label(sample.name)
-                .center()
-                .h(32.)
-                .px(15.)
-                .radius(9.)
-                .fill(Color::srgb(if active { 0xffffff } else { 0xedeff6 }))
-                .hover_fill(Color::srgb(0xf7f8ff))
-                .on_press(move |s: &mut Chat| s.open(i))
-                .child(label(
-                    sample.name,
-                    14.,
-                    600.,
-                    if active { VIOLET } else { MUTED },
-                )),
-        );
+        let mut tab = row()
+            .key(format!("demo-{i}"))
+            .role("button")
+            .label(sample.name)
+            .center()
+            .h(30.)
+            .px(14.)
+            .radius(7.)
+            .on_press(move |s: &mut Chat| s.open(i))
+            .child(label(
+                sample.name,
+                14.,
+                500.,
+                if active { Z950 } else { Z500 },
+            ));
+        if active {
+            tab = shadow_xs(tab.fill(c(0xffffff)));
+        } else {
+            tab = tab.hover_fill(c(Z200).alpha(0.6));
+        }
+        tabs = tabs.child(tab);
     }
     row()
         .h(76.)
@@ -191,73 +198,75 @@ fn header(s: &Chat) -> El {
         .px(26.)
         .center_y()
         .justify_between()
-        .fill(Color::srgb(0xffffff))
+        .fill(c(0xffffff))
+        .border_sides([0., 0., 1., 0.], c(Z200))
         .child(
             row()
                 .gap(10.)
                 .center_y()
-                .child(mark())
-                .child(label("OpenUI", 21., 700., INK))
-                .child(label("/", 20., 400., 0xacaec0))
-                .child(label("Rune", 21., 600., VIOLET)),
+                .child(icon(&OPENUI_MARK, 34.))
+                .child(label("OpenUI for Rune", 17., 600., Z950)),
         )
         .child(tabs)
 }
 
 fn composer(s: &Chat) -> El {
-    let editor = text_input(&s.draft, TextStyle::new(15., 450.))
+    let editor = text_input(&s.draft, TextStyle::new(15., 400.))
         .key("composer")
         .label("Ask about orders, sign up, tickets or the launch")
         .placeholder(
             "Ask about orders, sign up, tickets or the launch...",
-            Color::srgb(MUTED),
+            c(Z500),
         )
-        .color(Color::srgb(INK))
+        .color(c(Z950))
         .h(42.)
         .w(0.)
         .grow(1.)
         .padding(11.)
         .on_edit(|s: &mut Chat| &mut s.draft)
         .on_submit(|s: &mut Chat, _| s.send());
-    let send = row()
-        .key("send")
-        .role("button")
-        .label("Send")
-        .disabled(s.draft.text.trim().is_empty())
-        .center()
-        .px(18.)
-        .h(38.)
-        .radius(10.)
-        .fill(Color::srgb(VIOLET))
-        .hover_fill(Color::srgb(0x4934c5))
-        .child(label("Send", 14., 650., 0xffffff))
-        .on_press(Chat::send);
+    let idle = s.draft.text.trim().is_empty();
+    let send = shadow_xs(
+        row()
+            .key("send")
+            .role("button")
+            .label("Send")
+            .disabled(idle)
+            .center()
+            .px(16.)
+            .h(36.)
+            .radius(8.)
+            .fill(c(Z900).alpha(if idle { 0.5 } else { 1. }))
+            .hover_fill(c(Z800))
+            .child(label("Send", 14., 500., Z50))
+            .on_press(Chat::send),
+    );
     col()
         .w_full()
         .gap(9.)
         .px(30.)
         .pb(20.)
-        .child(
+        .child(shadow_xs(
             row()
                 .w_full()
                 .center_y()
                 .padding(8.)
-                .radius(16.)
-                .fill(Color::srgb(0xffffff))
-                .border(1., Color::srgb(0xd6d8e9))
+                .radius(12.)
+                .fill(c(0xffffff))
+                .border(1., c(Z200))
                 .child(editor)
                 .child(send),
-        )
+        ))
         .child(
             label(
                 if s.hint {
                     "Try one of the four local topics: orders, sign up, tickets or the launch."
                 } else {
-                    "Local demo   /   Each prompt replays a sample response."
+                    "Local demo · Each prompt replays a sample response."
                 },
                 12.,
-                500.,
-                if s.hint { VIOLET } else { MUTED },
+                400.,
+                if s.hint { Z950 } else { Z500 },
             )
             .wrap(),
         )
@@ -270,19 +279,19 @@ fn source(s: &str) -> El {
     let spans = TOKENS
         .find_iter(s)
         .map(|token| {
-            let color = match token.as_str().as_bytes()[0] {
-                b'"' => MINT,
-                b'$' | b'@' => 0xffb994,
-                b'A'..=b'Z' => 0xbda7ff,
-                b'0'..=b'9' => 0xffd088,
-                _ => 0x8cbfff,
-            };
-            Span::new(token.start(), token.end()).color(Color::srgb(color))
+            let span = Span::new(token.start(), token.end());
+            match token.as_str().as_bytes()[0] {
+                b'"' => span.color(c(Z400)),
+                b'$' | b'@' => span.color(c(Z200)).weight(600.),
+                b'A'..=b'Z' => span.color(c(Z50)),
+                b'0'..=b'9' => span.color(c(Z300)),
+                _ => span.color(c(Z50)),
+            }
         })
         .collect();
     rich(s, spans)
-        .font(TextStyle::new(14., 450.).mono().lh(22.))
-        .color(Color::srgb(0xe9ebfe))
+        .font(TextStyle::new(13., 400.).mono().lh(22.))
+        .color(c(Z500))
         .w_full()
         .wrap()
         .selectable(true)
@@ -290,6 +299,16 @@ fn source(s: &str) -> El {
 
 fn inspector(s: &Chat) -> El {
     let busy = s.stream.is_some();
+    let dot = el().size(8., 8.).radius(4.);
+    let dot = if busy {
+        dot.fill(c(Z50)).box_shadow(Shadow {
+            spread: 3.,
+            color: c(Z50).alpha(0.15),
+            ..Shadow::default()
+        })
+    } else {
+        dot.fill(c(Z600))
+    };
     let heading = row()
         .w_full()
         .h(76.)
@@ -299,63 +318,52 @@ fn inspector(s: &Chat) -> El {
             row()
                 .center_y()
                 .gap(14.)
-                .child(label("OpenUI Lang", 17., 650., 0xffffff))
+                .child(label("OpenUI Lang", 15., 600., Z50))
                 .child(
                     el().key("copy")
                         .role("button")
                         .label("Copy source")
                         .px(10.)
                         .h(28.)
-                        .radius(7.)
+                        .radius(6.)
                         .center()
-                        .fill(Color::srgb(0x30344e))
-                        .hover_fill(Color::srgb(0x404565))
-                        .child(label("Copy source", 12., 550., 0xe9ebfe))
+                        .fill(c(Z950))
+                        .border(1., c(Z800))
+                        .hover_fill(c(Z800))
+                        .child(label("Copy source", 12., 500., Z50))
                         .on_press(|s: &mut Chat, tx: &mut Tx| {
                             tx.copy(s.session.source().to_owned())
                         }),
                 ),
         )
-        .child(
-            row()
-                .gap(8.)
-                .center_y()
-                .child(el().size(8., 8.).radius(4.).fill(Color::srgb(if busy {
-                    0xffc48d
-                } else {
-                    MINT
-                })))
-                .child(label(
-                    if busy { "Streaming" } else { "Complete" },
-                    13.,
-                    550.,
-                    0xd3d7e8,
-                )),
-        );
+        .child(row().gap(8.).center_y().child(dot).child(label(
+            if busy { "Streaming" } else { "Complete" },
+            13.,
+            500.,
+            Z400,
+        )));
     let mut status = col()
         .w_full()
         .gap(6.)
         .radius(12.)
         .padding(16.)
-        .fill(Color::srgb(0x262a42));
+        .fill(c(Z900))
+        .border(1., c(Z800));
     if let Some(event) = &s.event {
         status = status
-            .child(
-                label(&format!("Host event   /   {}", event.kind), 13., 600., MINT)
-                    .key("event-type"),
-            )
+            .child(label(&format!("Host event · {}", event.kind), 13., 600., Z50).key("event-type"))
             .child(source(&event.form_state.to_string()).key("event-data"));
     }
     if let Some(name) = EXAMPLES[s.selected].binding {
-        status = status.child(label("Live binding", 13., 600., 0xabb2cf).key("binding-label"));
+        status = status.child(label("Live binding", 12., 500., Z400).key("binding-label"));
         if let Some(value) = s.session.state(name) {
             status =
                 status.child(source(&format!("{name} = {}", value.to_json())).key("binding-value"));
         }
     } else if s.event.is_none() {
         status = status
-            .child(label("Host events", 13., 600., 0xabb2cf))
-            .child(label("Waiting for a form action", 15., 500., 0xe9ebfe));
+            .child(label("Host events", 12., 500., Z400))
+            .child(label("Waiting for a form action", 14., 400., Z300));
     }
     col()
         .w(0.)
@@ -364,9 +372,9 @@ fn inspector(s: &Chat) -> El {
         .h_full()
         .px(26.)
         .pb(24.)
-        .fill(Color::srgb(NIGHT))
+        .fill(c(Z950))
         .child(heading)
-        .child(el().w_full().h(1.).fill(Color::srgb(0x373a52)))
+        .child(el().w_full().h(1.).fill(c(Z800)))
         .child(
             col()
                 .w_full()
@@ -380,38 +388,43 @@ fn inspector(s: &Chat) -> El {
 }
 
 fn view(s: &Chat, _: &mut Cx<Chat>) -> El {
-    let kit = Kit::neutral(false);
+    let kit: Kit = theme(false);
     let mut overlays = Vec::new();
     let response = render(s, &kit, &mut overlays, |s| &s.session, |s| &mut s.session);
     let question = row().w_full().child(el().grow(1.)).child(
         col()
             .shrink()
-            .radius(16.)
+            .radius(14.)
             .px(18.)
             .py(12.)
-            .fill(Color::srgb(0xe7e5ff))
-            .child(label(&s.question, 15., 550., 0x362b81).wrap().shrink()),
+            .fill(c(Z100))
+            .child(label(&s.question, 15., 400., Z950).wrap().shrink()),
     );
+    // shadcn's shadow-sm under cards.
+    let card = col()
+        .key(format!("reply-{}", s.selected))
+        .w_full()
+        .padding(20.)
+        .radius(14.)
+        .fill(c(0xffffff))
+        .border(1., c(Z200))
+        .box_shadow(Shadow {
+            y: 1.,
+            blur: 3.,
+            color: Color::BLACK.alpha(0.06),
+            ..Shadow::default()
+        });
     let reply = col()
         .w_full()
         .gap(12.)
         .child(
             row()
                 .center_y()
-                .gap(9.)
-                .child(mark())
-                .child(label("Rune", 16., 650., INK)),
+                .gap(10.)
+                .child(avatar())
+                .child(label("Rune", 14., 600., Z950)),
         )
-        .child(
-            col()
-                .key(format!("reply-{}", s.selected))
-                .w_full()
-                .padding(20.)
-                .radius(16.)
-                .fill(Color::srgb(0xffffff))
-                .border(1., Color::srgb(0xe1e3ef))
-                .child(response),
-        );
+        .child(card.child(response));
     let mut transcript = col()
         .w_full()
         .grow(1.)
@@ -429,8 +442,8 @@ fn view(s: &Chat, _: &mut Cx<Chat>) -> El {
             label(
                 &format!("Received locally: {}", event.human_friendly_message),
                 14.,
-                600.,
-                0x087466,
+                500.,
+                Z500,
             )
             .key("receipt")
             .wrap(),
@@ -441,12 +454,17 @@ fn view(s: &Chat, _: &mut Cx<Chat>) -> El {
         .grow(0.55)
         .min_w(0.)
         .h_full()
-        .fill(Color::srgb(0xf5f6fb))
+        .fill(c(0xffffff))
         .child(header(s))
         .child(transcript)
         .child(composer(s));
     kit::root(
-        row().w_full().h_full().child(chat).child(inspector(s)),
+        row()
+            .w_full()
+            .h_full()
+            .fill(c(0xffffff))
+            .child(chat)
+            .child(inspector(s)),
         overlays,
     )
 }
@@ -459,6 +477,6 @@ fn main() {
             ("launch", |s| s.open(3)),
         ],
         poll: Some(Chat::poll),
-        ..AppSpec::new("OpenUI / Rune", (1200., 800.), Chat::new, view)
+        ..AppSpec::new("OpenUI for Rune", (1200., 800.), Chat::new, view)
     });
 }

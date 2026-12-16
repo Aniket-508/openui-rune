@@ -102,7 +102,7 @@ impl Renderer {
         read: impl Fn(&S) -> &Self + Copy + 'static,
         write: impl Fn(&mut S) -> &mut Self + Copy + 'static,
     ) -> El {
-        let theme = kit::Kit::neutral(cx.system_dark());
+        let theme = crate::theme(cx.system_dark());
         let mut overlays = Vec::new();
         let content = render(
             state,

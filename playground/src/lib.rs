@@ -2,9 +2,7 @@
 #![forbid(unsafe_code)]
 
 use openui_rune::{
-    Renderer,
-    kit::{self, Kit},
-    render,
+    Renderer, kit, render,
     rune::{App, AppHandle, AppSpec, CpuFirst, Cx, El, ScrollSpec, col},
 };
 use std::cell::OnceCell;
@@ -33,7 +31,7 @@ fn publish(name: &str, detail: impl serde::Serialize) {
 }
 
 fn view(preview: &Preview, _: &mut Cx<Preview>) -> El {
-    let kit = Kit::neutral(false);
+    let kit = openui_rune::theme(false);
     let mut overlays = Vec::new();
     let response = render(
         preview,

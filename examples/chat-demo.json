@@ -12,7 +12,7 @@
   {"t":13.95, "type":"type", "text":"alex@example.com", "every":0.075},
   {"t":15.65, "type":"tap", "key":"oui-5b34680314cd4596"},
   {"t":17.85, "type":"tap", "key":"demo-2"},
-  {"t":20.60, "type":"tap", "x":224, "y":415},
-  {"t":21.35, "type":"tap", "x":224, "y":415},
-  {"t":22.85, "type":"tap", "x":117, "y":469}
+  {"t":20.60, "type":"tap", "key":"oui-c9bec37dd008503a"},
+  {"t":21.35, "type":"tap", "key":"oui-c9bec37dd008503a"},
+  {"t":22.85, "type":"tap", "key":"oui-a83ab82c2c337d21"}
 ]

@@ -1,8 +1,4 @@
-use openui_rune::{
-    RenderSession,
-    kit::{self, Kit},
-    render,
-};
+use openui_rune::{RenderSession, kit, render, theme};
 use rune::{AppSpec, Cx, El, ScrollSpec, col, text};
 
 #[derive(Default)]
@@ -22,7 +18,7 @@ fn init() -> Demo {
     demo
 }
 fn view(s: &Demo, cx: &mut Cx<Demo>) -> El {
-    let kit = Kit::neutral(s.dark.unwrap_or_else(|| cx.system_dark()));
+    let kit = theme(s.dark.unwrap_or_else(|| cx.system_dark()));
     let mut overlays = Vec::new();
     let response = render(s, &kit, &mut overlays, |s| &s.session, |s| &mut s.session);
     let mut body = col()
