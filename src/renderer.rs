@@ -3,6 +3,10 @@ use rune::{Cx, El};
 
 /// State for one interactive reply. Keep it alive across Rune frames.
 ///
+/// Methods that feed text return `true` while the reply is live: the call was
+/// accepted and the reply was not cancelled (for example by the 1 MiB source
+/// limit). A rejected or fatal call leaves details in [`Renderer::diagnostics`].
+///
 /// ```
 /// use openui_rune::Renderer;
 /// let mut ui = Renderer::default();
@@ -17,15 +21,26 @@ pub struct Renderer {
     session: RenderSession,
 }
 
+impl std::fmt::Debug for Renderer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Renderer")
+            .field("phase", &self.session.phase())
+            .field("source_len", &self.session.source().len())
+            .field("diagnostics", &self.session.diagnostics().len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Renderer {
     /// Share a registered library across independent renderers by cloning it.
     pub fn new(library: Library) -> Self {
         Self {
-            session: RenderSession::from_registry(library),
+            session: RenderSession::new(library),
         }
     }
 
-    /// Load a new response. Recoverable problems are reported through `diagnostics`.
+    /// Load a complete response, discarding previous user state. Recoverable
+    /// problems are reported through [`Renderer::diagnostics`].
     pub fn set_source(&mut self, source: &str) -> bool {
         self.session.replace(source)
     }
@@ -36,27 +51,34 @@ impl Renderer {
         self.session.begin()
     }
 
-    /// Append a decoded text delta from the current ordered stream.
+    /// Append a decoded text delta from the current ordered stream. The UI
+    /// re-renders the parsed prefix immediately; batch tokens once per frame.
     pub fn push(&mut self, delta: &str) -> bool {
         self.session.push(self.session.stream_id(), delta)
     }
 
+    /// End the current stream. Queries run and buttons enable only after this.
     pub fn finish(&mut self) -> bool {
         self.session.finish(self.session.stream_id())
     }
 
+    /// Abort the current stream. What was rendered stays visible but inert.
     pub fn cancel(&mut self) -> bool {
         self.session.cancel(self.session.stream_id())
     }
 
+    /// Take the events produced since the last call: `@ToAssistant` messages,
+    /// form submissions, URLs to open and custom actions. The host acts on them.
     pub fn drain_events(&mut self) -> Vec<HostEvent> {
         self.session.drain_events()
     }
 
+    /// Parser, validation and runtime problems of the current reply.
     pub fn diagnostics(&self) -> &[Issue] {
         self.session.diagnostics()
     }
 
+    /// The underlying session: document, state, stored messages and tools.
     pub fn session(&self) -> &RenderSession {
         &self.session
     }

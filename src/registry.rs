@@ -12,10 +12,20 @@ struct Registry {
     version: String,
 }
 
-/// The 16 native definitions plus application-specific Rune views. Clones share
-/// an immutable snapshot until registration, so existing renderers never change.
+/// The built-in native components plus application-specific Rune views. Clones
+/// share an immutable snapshot until registration, so existing renderers never change.
 #[derive(Clone)]
 pub struct Library(Arc<Registry>);
+
+impl std::fmt::Debug for Library {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Library")
+            .field("id", &self.id())
+            .field("version", &self.version())
+            .field("custom", &self.0.views.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
 
 impl Default for Library {
     fn default() -> Self {
@@ -30,16 +40,46 @@ impl Default for Library {
     }
 }
 
+/// Wrap a parser library built elsewhere, such as the official conformance
+/// library. Its components parse and validate as declared; only names that match
+/// a built-in component get a native view.
+impl From<openui::Library> for Library {
+    fn from(parser: openui::Library) -> Self {
+        let version = format!("{}+{:016x}", catalog::VERSION, schema_hash(&parser));
+        Library(Arc::new(Registry {
+            parser,
+            views: Default::default(),
+            version,
+        }))
+    }
+}
+
+/// A stable schema fingerprint (FNV-1a) distinguishes saved replies across apps.
+/// It hashes the ordered component signatures, not closures or randomized map hashes.
+fn schema_hash(parser: &openui::Library) -> u64 {
+    parser
+        .components()
+        .iter()
+        .flat_map(|c| [c.signature(), c.description().to_owned()])
+        .flat_map(|text| text.into_bytes().into_iter().chain([0]))
+        .fold(0xcbf29ce484222325u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        })
+}
+
+/// Why [`Library::register`] rejected a component.
 #[derive(Debug, thiserror::Error)]
 pub enum RegistrationError {
+    /// The definition conflicts with the library (duplicate or reserved name, bad schema).
     #[error(transparent)]
     Definition(#[from] openui::LibraryError),
+    /// A parameter is not a plain data property a custom view can read.
     #[error("invalid custom parameter `{0}`: {1}")]
     Parameter(String, &'static str),
 }
 
 /// Borrowed values for one occurrence, including optional property defaults.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Props<'a> {
     element: &'a Element,
     definition: &'a ComponentDef,
@@ -47,6 +87,8 @@ pub struct Props<'a> {
 }
 
 impl<'a> Props<'a> {
+    /// The evaluated property, else its declared default. `None` while a
+    /// streamed argument has not arrived yet.
     pub fn get(&self, name: &str) -> Option<&'a Value> {
         self.element
             .prop(name)
@@ -87,15 +129,7 @@ impl Library {
         let mut custom = self.parser().components()[catalog::Kind::ALL.len()..].to_vec();
         custom.push(def);
         let parser = catalog::build(&custom)?;
-        // A stable schema fingerprint distinguishes saved replies across apps.
-        // Hash the ordered wire definitions, not closures or randomized map hashes.
-        let schema = catalog::export(&parser, catalog::ID, catalog::VERSION);
-        let hash = schema["schema"]["$defs"]
-            .to_string()
-            .bytes()
-            .fold(0xcbf29ce484222325u64, |h, b| {
-                (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
-            });
+        let hash = schema_hash(&parser);
         let inner = Arc::make_mut(&mut self.0);
         inner.parser = parser;
         inner.version = format!("{}+{hash:016x}", catalog::VERSION);
@@ -103,9 +137,13 @@ impl Library {
         Ok(())
     }
 
+    /// The LibrarySpec id, shared by every library.
     pub fn id(&self) -> &str {
         catalog::ID
     }
+
+    /// The catalog version, suffixed with a schema hash once views are registered.
+    /// Stored messages only load into a library with the same version.
     pub fn version(&self) -> &str {
         &self.0.version
     }
@@ -129,17 +167,19 @@ impl Library {
     pub(crate) fn draw(&self, element: &Element, key: Key, kit: &Kit) -> Option<El> {
         let draw = self.0.views.get(element.component())?;
         let definition = self.parser().component(element.component())?;
-        Some(
-            draw(
-                Props {
-                    element,
-                    definition,
-                    key,
-                },
-                kit,
-            )
-            .key(key.id()),
-        )
+        let props = Props {
+            element,
+            definition,
+            key,
+        };
+        // Generated content must not crash the host, including a view that panics.
+        let el = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(props, kit)))
+            .unwrap_or_else(|_| {
+                rune::text(format!("{} failed to render", element.component()))
+                    .font(kit.ty.small)
+                    .color(kit.c.danger.fg)
+            });
+        Some(el.key(key.id()))
     }
 }
 

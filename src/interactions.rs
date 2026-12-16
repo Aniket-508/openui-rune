@@ -1,4 +1,5 @@
 use super::*;
+use crate::mount::Control;
 use crate::tools::{Run, ToolCall};
 use openui::ActionStep;
 use std::time::Instant;
@@ -25,6 +26,7 @@ impl RenderSession {
         self.tools.status()
     }
     /// Report one authorized tool result. Late replies from replaced programs are ignored.
+    #[must_use]
     pub fn complete_tool(&mut self, id: u64, result: Result<Json, String>) -> bool {
         if self.phase != Phase::Finished {
             return false;
@@ -48,12 +50,22 @@ impl RenderSession {
             self.report();
         }
     }
-    /// Set an active input by OpenUI statement name. For repeated occurrences use the native control.
+    /// Set an active text, select or radio field by OpenUI statement name.
+    /// For repeated occurrences use the native control.
+    #[must_use]
     pub fn edit(&mut self, statement: &str, text: &str) -> bool {
         let Some(&key) = self.mount.statements.get(statement) else {
             return false;
         };
         self.edit_at(key, text)
+    }
+    /// Check or uncheck one item of a CheckBoxGroup or SwitchGroup by statement name.
+    #[must_use]
+    pub fn set_checked(&mut self, statement: &str, item: &str, checked: bool) -> bool {
+        let Some(&key) = self.mount.statements.get(statement) else {
+            return false;
+        };
+        self.check_at(key, item, checked)
     }
     pub(crate) fn edit_at(&mut self, key: Key, text: &str) -> bool {
         if !self.active() || text.len() > MAX_SOURCE {
@@ -62,17 +74,35 @@ impl RenderSession {
         let Some(field) = self.mount.fields.get(&key) else {
             return false;
         };
-        if field.select && !field.options.iter().any(|v| v == text) {
+        let choice = matches!(field.control, Control::Select | Control::Radio);
+        if field.control.toggles() || (choice && !field.options.iter().any(|v| v == text)) {
             return false;
         }
-        if let Some(name) = &field.binding {
-            self.inputs.set_state(name, Value::from(text));
-        } else {
-            self.edits.insert(field.address.clone(), text.to_owned());
-        }
-        self.refresh();
+        self.store(key, Json::String(text.to_owned()));
         true
     }
+    pub(crate) fn check_at(&mut self, key: Key, item: &str, checked: bool) -> bool {
+        let Some(field) = self.mount.fields.get(&key) else {
+            return false;
+        };
+        if !self.active() || !field.control.toggles() || !field.options.iter().any(|v| v == item) {
+            return false;
+        }
+        let mut value = field.value.clone();
+        value[item] = Json::Bool(checked);
+        self.store(key, value);
+        true
+    }
+    fn store(&mut self, key: Key, value: Json) {
+        let field = &self.mount.fields[&key];
+        if let Some(name) = &field.binding {
+            self.inputs.set_state(name, runtime_value(&value));
+        } else {
+            self.edits.insert(field.address.clone(), value);
+        }
+        self.refresh();
+    }
+    #[must_use]
     pub fn press(&mut self, statement: &str) -> bool {
         let Some(&key) = self.mount.statements.get(statement) else {
             return false;
@@ -89,38 +119,37 @@ impl RenderSession {
             .mount
             .buttons
             .iter()
-            .find(|(_, b)| b.submit && b.scope.as_ref() == Some(scope))?
+            .find(|(_, b)| b.validates && b.scope.as_ref() == Some(scope))?
             .0;
         self.press_at(*button)
     }
+    /// Run a pressable's action. Returns the first invalid field's widget to focus.
     pub(crate) fn press_at(&mut self, key: Key) -> Option<String> {
         if self.phase != Phase::Finished {
             return None;
         }
         let button = self.mount.buttons.get(&key)?;
-        let action = button.action.as_ref()?;
-        if button.submit {
+        let steps = button.steps.as_ref()?;
+        if button.validates {
+            let mut invalid = false;
             let mut focus = None;
-            for (id, field) in &mut self.mount.fields {
+            for (&id, field) in &mut self.mount.fields {
                 if field.address.scope != button.scope {
                     continue;
                 }
                 field.validate();
-                if field.error.is_some() && focus.is_none() {
-                    focus = Some(if field.select {
-                        format!("{}-trigger", id.id())
-                    } else {
-                        id.id()
-                    });
+                if field.error.is_some() && !invalid {
+                    invalid = true;
+                    focus = field.focus(id);
                 }
             }
-            if focus.is_some() {
+            if invalid {
                 return focus;
             }
         }
         let plan = Plan {
             scope: button.scope.clone(),
-            steps: action.steps().to_vec().into_iter(),
+            steps: steps.clone().into_iter(),
         };
         self.action_issue = None;
         self.execute(plan);
@@ -227,7 +256,7 @@ impl RenderSession {
             .filter(|f| f.address.scope.as_deref() == scope)
         {
             data[&field.address.name] =
-                json!({"value":field.value,"componentType":if field.select{"select"}else{"input"}});
+                json!({"value": field.value, "componentType": field.control.component_type()});
         }
         if let Some(name) = scope {
             json!({(name):data})

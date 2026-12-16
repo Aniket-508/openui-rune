@@ -105,10 +105,10 @@ pub fn decode(text: &str) -> StoredMessage<'_> {
             continue;
         };
         marked = true;
-        if let Some(body) = active.as_deref_mut() {
-            if start < line_start {
-                body.append(strip_newline(&text[start..line_start]));
-            }
+        if let Some(body) = active.as_deref_mut()
+            && start < line_start
+        {
+            body.append(strip_newline(&text[start..line_start]));
         }
         start = offset;
         match kind {
@@ -127,10 +127,10 @@ pub fn decode(text: &str) -> StoredMessage<'_> {
             _ => active = None,
         }
     }
-    if let Some(body) = active {
-        if start < text.len() {
-            body.append(&text[start..]);
-        }
+    if let Some(body) = active
+        && start < text.len()
+    {
+        body.append(&text[start..]);
     }
     let mut library = None;
     let mut library_version = None;
@@ -166,10 +166,10 @@ pub fn decode_partial(text: &str) -> StoredMessage<'_> {
     if let Some(i) = retry(last.strip_suffix('\r').unwrap_or(last)) {
         return decode(&text[..start + i]);
     }
-    if let Some(i) = last.rfind("]]>") {
-        if CONTENT.starts_with(&last[i..]) {
-            return decode(&text[..start + i]);
-        }
+    if let Some(i) = last.rfind("]]>")
+        && CONTENT.starts_with(&last[i..])
+    {
+        return decode(&text[..start + i]);
     }
     if let Some(prefix) = text.strip_suffix("]]").or_else(|| text.strip_suffix(']')) {
         return decode(prefix);

@@ -1,4 +1,5 @@
-//! Stream the catalog to a backend without requiring a Rune window.
+//! Print the built-in LibrarySpec for a backend prompt generator. No window needed.
 fn main() -> Result<(), serde_json::Error> {
-    serde_json::to_writer_pretty(std::io::stdout().lock(), &openui_rune::catalog::spec())
+    let spec = openui_rune::Library::default().spec();
+    serde_json::to_writer_pretty(std::io::stdout().lock(), &spec)
 }

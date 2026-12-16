@@ -1,4 +1,5 @@
-//! Both levels of the OpenUI Lang 1.0 harness. Run `cargo test --test conformance
+//! Both levels of the OpenUI Lang conformance harness: every upstream 1.0 fixture,
+//! plus the 1.1 additions in `spec_1_1_additions`. Run `cargo test --test conformance
 //! -- --nocapture` to print case identifiers. No network, JS, or window required.
 //!
 //! tests/fixtures/1.0 is an unmodified copy of spec/fixtures/1.0 from
@@ -39,6 +40,45 @@ fn official_programs() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// OpenUI Lang 1.1 additions (language.md, Appendix C). Upstream ships no 1.1
+/// fixtures yet, so these pin the new rules against the same test library.
+#[test]
+fn spec_1_1_additions() {
+    let library = library();
+    let eval = |source: &str| canonical(&parse(&library, source));
+
+    // 1.2: line-based fences, code on the opener, skipped openui-js blocks,
+    // and an unfenced program after a stray closer.
+    for source in [
+        "Say ```openui``` then:\n```openui root = Stack([t])\nt = Text(\"hi\")\n```\n```openui-js\nx = 1\n```",
+        "root = Stack([t])\nt = Text(\"hi\")\n```",
+    ] {
+        assert_eq!(
+            eval(source)["root"],
+            json!({"type": "Stack", "props": {"children": [{"type": "Text", "props": {"text": "hi"}}]}}),
+            "{source}"
+        );
+    }
+
+    // 3.4: rounding built-ins apply to each element, nested lists included.
+    let state = &eval(
+        "root = Stack([])\n$r = @Round([1.234, [2.5, null]], 1)\n$f = @Floor([1.9, \"2.1\"])\n$a = @Abs(-3)",
+    )["state"];
+    assert_eq!(state["$r"], json!([1.2, [2.5, 0]]));
+    assert_eq!(state["$f"], json!([1, 2]));
+    assert_eq!(state["$a"], json!(3));
+
+    // 5.1: expression defaults read earlier defaults and plain statements once;
+    // later states, queries and library calls read as null.
+    let state = &eval(
+        "root = Stack([])\n$price = 100\n$tax = $price * rate\nrate = 0.18\n$early = $late\n$late = 1\n$up = @Upper(\"x\")\nq = Query(\"t\", {}, {n: 1})\n$fromQuery = q.n",
+    )["state"];
+    assert_eq!(state["$tax"].as_f64(), Some(18.0));
+    assert_eq!(state["$early"], Json::Null);
+    assert_eq!(state["$up"], Json::Null);
+    assert_eq!(state["$fromQuery"], Json::Null);
 }
 
 fn validate(case: &Case) -> Vec<String> {
@@ -153,7 +193,7 @@ fn replay(case: &Case, library: &Library) {
     } = case.json("interactions.json");
     let mut tools = HashMap::new();
     let mut calls = Vec::new();
-    let mut session = RenderSession::with_library(library.clone());
+    let mut session = RenderSession::new(openui_rune::Library::from(library.clone()));
     let mut steps = interactions.into_iter().peekable();
     while let Some(Interaction::Tool { tool, result }) =
         steps.next_if(|step| matches!(step, Interaction::Tool { .. }))
@@ -161,7 +201,11 @@ fn replay(case: &Case, library: &Library) {
         tools.insert(tool, result);
     }
     session.configure_tools(tools.keys().cloned());
-    session.replace(&case.read("input.oui"));
+    assert!(
+        session.replace(&case.read("input.oui")),
+        "{}: rejected",
+        case.id
+    );
     settle(&mut session, &tools, &mut calls, &case.id);
     for step in steps {
         match step {

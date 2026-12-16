@@ -8,5 +8,5 @@ days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
 panel = Card([summary, views])
 summary = TextContent("Orders: " + @Sum(orders), "large")
 views = Tabs([TabItem("chart", "Chart", [chart]), TabItem("table", "Table", [table])])
-chart = BarChart(days, [Series("Orders", orders)], "vertical", "Day of week", null, 165)
+chart = BarChart(days, [Series("Orders", orders)], "grouped", "Day of week", null, 165)
 table = Table([Col("Day", days), Col("Orders", orders, "number")])

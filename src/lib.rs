@@ -4,7 +4,7 @@
 //! use [`render`] with [`Renderer::session`] and [`Renderer::session_mut`].
 #![forbid(unsafe_code)]
 
-pub mod catalog;
+mod catalog;
 pub mod history;
 mod mount;
 mod registry;
@@ -49,6 +49,7 @@ pub fn json_value(value: &Value) -> Json {
     }
 }
 
+/// Convert host JSON (tool results, persisted state) into a runtime value.
 pub fn runtime_value(value: &Json) -> Value {
     match value {
         Json::Null => Value::Null,

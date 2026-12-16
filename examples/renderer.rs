@@ -15,8 +15,10 @@ fn init() -> Demo {
     let mut demo = Demo::default();
     let program = std::env::var_os("OPENUI_FILE")
         .map(|file| std::fs::read_to_string(file).expect("Cannot read OPENUI_FILE"));
-    demo.session
-        .replace(program.as_deref().unwrap_or(include_str!("signup.oui")));
+    let source = program.as_deref().unwrap_or(include_str!("signup.oui"));
+    if !demo.session.replace(source) {
+        eprintln!("Response rejected: {:?}", demo.session.diagnostics());
+    }
     demo
 }
 fn view(s: &Demo, cx: &mut Cx<Demo>) -> El {
@@ -57,7 +59,7 @@ fn main() {
             ("light", |s| s.dark = Some(false)),
             ("dark", |s| s.dark = Some(true)),
             ("insights", |s| {
-                s.session.replace(include_str!("insights.oui"));
+                assert!(s.session.replace(include_str!("insights.oui")));
             }),
         ],
         poll: Some(|s, _, _| {

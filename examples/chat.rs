@@ -111,7 +111,8 @@ impl Chat {
                 }
             } else {
                 self.stream = None;
-                self.session.finish(id);
+                // Problems with the finished reply surface in the inspector's diagnostics.
+                let _ = self.session.finish(id);
             }
             return true;
         }

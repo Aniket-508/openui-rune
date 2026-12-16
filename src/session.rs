@@ -107,7 +107,9 @@ pub struct RenderSession {
     evaluation: Evaluation,
     pub(crate) mount: Mount,
     pub(crate) widgets: Widgets,
-    edits: HashMap<Address, String>,
+    edits: HashMap<Address, Json>,
+    /// Streamed text before decoding stored-message markers (spec §1.2).
+    raw: String,
     tools: Tools,
     waiting: HashMap<u64, Plan>,
     events: Vec<HostEvent>,
@@ -118,31 +120,20 @@ pub struct RenderSession {
 
 impl Default for RenderSession {
     fn default() -> Self {
-        Self::new()
+        Self::new(crate::Library::default())
     }
 }
 impl RenderSession {
-    pub fn new() -> Self {
-        Self::from_registry(crate::Library::default())
-    }
-    pub(crate) fn from_registry(views: crate::Library) -> Self {
-        let mut session = Self::with_library(views.parser().clone());
-        session.views = Some(views);
-        session
-    }
-    pub(crate) fn stream_id(&self) -> StreamId {
-        self.generation
-    }
-    /// Supply a different parser contract (e.g. the official conformance library).
-    /// Only the native component kinds in `catalog` have views.
-    pub fn with_library(library: Library) -> Self {
+    /// A session parsing with `library`. Share one library across sessions by cloning it.
+    pub fn new(views: crate::Library) -> Self {
+        let library = views.parser().clone();
         let doc = openui::parse(&library, "");
         let inputs = Inputs::new();
         let evaluation = doc.evaluate(&inputs);
         let generation = fresh();
         Self {
             library,
-            views: None,
+            views: Some(views),
             generation,
             parent: Key(generation.0),
             revision: 0,
@@ -155,6 +146,7 @@ impl RenderSession {
             mount: Mount::default(),
             widgets: Widgets::default(),
             edits: HashMap::new(),
+            raw: String::new(),
             tools: Tools::default(),
             waiting: HashMap::new(),
             events: vec![],
@@ -162,6 +154,9 @@ impl RenderSession {
             changed: false,
             action_issue: None,
         }
+    }
+    pub(crate) fn stream_id(&self) -> StreamId {
+        self.generation
     }
     pub fn phase(&self) -> Phase {
         self.phase
@@ -200,18 +195,16 @@ impl RenderSession {
     }
     pub fn widget_key(&self, statement: &str) -> Option<String> {
         let key = self.mount.statements.get(statement)?;
-        Some(if self.mount.fields.get(key).is_some_and(|f| f.select) {
-            format!("{}-trigger", key.id())
-        } else {
-            key.id()
-        })
+        Some(
+            self.mount
+                .fields
+                .get(key)
+                .and_then(|f| f.focus(*key))
+                .unwrap_or_else(|| key.id()),
+        )
     }
     pub(crate) fn root(&self) -> Option<Node<'_>> {
-        Some(Node::root(
-            self.parent,
-            self.evaluation.root()?,
-            self.revision,
-        ))
+        Some(Node::root(self.parent, self.evaluation.root()?))
     }
     pub(crate) fn active(&self) -> bool {
         matches!(self.phase, Phase::Streaming | Phase::Finished)
@@ -233,6 +226,7 @@ impl RenderSession {
         self.detach();
         self.parser = None;
         self.source.clear();
+        self.raw.clear();
         if !keep {
             self.parent = Key(self.generation.0);
             self.inputs = Inputs::new();
@@ -253,28 +247,57 @@ impl RenderSession {
         self.generation
     }
     /// Feed one ordered batch of decoded text deltas, typically once per frame.
+    /// `]]>openui:` marker lines are decoded as in a stored message.
+    #[must_use]
     pub fn push(&mut self, id: StreamId, delta: &str) -> bool {
         if self.generation != id || self.phase != Phase::Streaming {
             return false;
         }
-        if self.source().len().saturating_add(delta.len()) > MAX_SOURCE {
+        if self.raw.len().saturating_add(delta.len()) > MAX_SOURCE {
             return self.overflow();
         }
         if !delta.is_empty() {
-            self.doc = self.parser.as_mut().unwrap().push(delta);
-            self.refresh();
+            self.raw.push_str(delta);
+            if self.advance(false) {
+                self.refresh();
+            }
         }
         self.active()
     }
+    #[must_use]
     pub fn finish(&mut self, id: StreamId) -> bool {
         if self.generation != id || self.phase != Phase::Streaming {
             return false;
         }
+        self.advance(true);
         self.doc = self.parser.as_mut().unwrap().finish();
         self.phase = Phase::Finished;
         self.refresh();
         self.active()
     }
+    /// Bring the parser up to the decoded program. A regenerated `content`
+    /// section restarts parsing in place, keeping user state.
+    fn advance(&mut self, end: bool) -> bool {
+        let program = if end {
+            history::decode(&self.raw).program
+        } else {
+            history::decode_partial(&self.raw).program
+        };
+        let parser = self.parser.as_mut().unwrap();
+        let delta = match program.strip_prefix(parser.text()) {
+            Some(delta) => delta,
+            None => {
+                *parser = StreamParser::with_limits(&self.library, Limits::default());
+                &program
+            }
+        };
+        if delta.is_empty() {
+            return false;
+        }
+        self.doc = parser.push(delta);
+        true
+    }
+    #[must_use]
     pub fn cancel(&mut self, id: StreamId) -> bool {
         if self.generation != id || self.phase != Phase::Streaming {
             return false;
@@ -293,12 +316,15 @@ impl RenderSession {
         false
     }
     /// Load a new, complete response, discarding any previous user state.
+    /// `]]>openui:` marker lines are decoded; stored context is ignored.
+    #[must_use]
     pub fn replace(&mut self, source: &str) -> bool {
-        self.load(source, false, None)
+        self.load(&history::decode(source).program, false, None)
     }
     /// Replace the source of the same response, retaining user edits and control identity.
+    #[must_use]
     pub fn update(&mut self, source: &str) -> bool {
-        self.load(source, true, None)
+        self.load(&history::decode(source).program, true, None)
     }
     fn load(&mut self, source: &str, keep: bool, context: Option<&Json>) -> bool {
         if source.len() > MAX_SOURCE {
@@ -315,6 +341,7 @@ impl RenderSession {
         self.active()
     }
     /// Invoke only after an edit response has finished streaming.
+    #[must_use]
     pub fn apply_patch(&mut self, patch: &str) -> bool {
         if self.phase != Phase::Finished {
             return false;
@@ -328,10 +355,10 @@ impl RenderSession {
     pub fn stored_message(&self) -> String {
         let mut state = self.snapshot(None);
         for field in self.mount.fields.values() {
-            if let Some(scope) = &field.address.scope {
-                if state.get(scope).is_none() {
-                    state[scope] = self.snapshot(Some(scope))[scope].take();
-                }
+            if let Some(scope) = &field.address.scope
+                && state.get(scope).is_none()
+            {
+                state[scope] = self.snapshot(Some(scope))[scope].take();
             }
         }
         let id = self.views.as_ref().map(crate::Library::identity);
@@ -343,6 +370,7 @@ impl RenderSession {
         )
     }
     /// Unfinished marked history is display-only. Explicitly resume with a new stream instead of firing tools.
+    #[must_use]
     pub fn load_message(&mut self, text: &str) -> bool {
         if text.len() > MAX_SOURCE * 2 {
             return self.overflow();
@@ -378,34 +406,30 @@ impl RenderSession {
         let Some(state) = ctx.get("formState").and_then(Json::as_object) else {
             return;
         };
-        for (name, value) in state {
+        // A field is `{value, componentType}` or a bare string; any other
+        // object is a form scope holding fields.
+        let value = |v: &Json| match v {
+            Json::String(_) => Some(v.clone()),
+            Json::Object(o) if o.contains_key("componentType") => o.get("value").cloned(),
+            _ => None,
+        };
+        for (name, v) in state {
             if name.starts_with('$') {
-                self.inputs.set_state(name, runtime_value(value));
-                continue;
-            }
-            if let Some(text) = value
-                .get("value")
-                .and_then(Json::as_str)
-                .or_else(|| value.as_str())
-            {
-                self.edits.insert(
-                    Address {
-                        scope: None,
-                        name: name.clone(),
-                    },
-                    text.into(),
-                );
-            } else if let Some(fields) = value.as_object() {
+                self.inputs.set_state(name, runtime_value(v));
+            } else if let Some(v) = value(v) {
+                let address = Address {
+                    scope: None,
+                    name: name.clone(),
+                };
+                self.edits.insert(address, v);
+            } else if let Some(fields) = v.as_object() {
                 for (field, v) in fields {
-                    if let Some(text) = v.get("value").and_then(Json::as_str).or_else(|| v.as_str())
-                    {
-                        self.edits.insert(
-                            Address {
-                                scope: Some(name.clone()),
-                                name: field.clone(),
-                            },
-                            text.into(),
-                        );
+                    if let Some(v) = value(v) {
+                        let address = Address {
+                            scope: Some(name.clone()),
+                            name: field.clone(),
+                        };
+                        self.edits.insert(address, v);
                     }
                 }
             }
@@ -416,24 +440,12 @@ impl RenderSession {
             self.tools.sync(&self.doc, &mut self.inputs);
         }
         let evaluation = self.doc.evaluate(&self.inputs);
-        let revision = self.revision + 1;
-        let root = evaluation
-            .root()
-            .map(|e| Node::root(self.parent, e, revision));
-        match Mount::build(root, &self.mount, &self.edits, self.views.as_ref()) {
-            Ok(next) => {
-                self.widgets.sync(&next);
-                self.mount = next;
-                self.evaluation = evaluation;
-                self.revision = revision;
-            }
-            Err(issue) => {
-                self.detach();
-                self.phase = Phase::Cancelled;
-                self.publish(vec![issue]);
-                return;
-            }
-        }
+        let root = evaluation.root().map(|e| Node::root(self.parent, e));
+        let next = Mount::build(root, &self.mount, &self.edits, self.views.as_ref());
+        self.widgets.sync(&next);
+        self.mount = next;
+        self.evaluation = evaluation;
+        self.revision += 1;
         if self.phase == Phase::Finished {
             self.report();
         }
@@ -463,11 +475,19 @@ impl RenderSession {
             self.changed = true;
         }
     }
-    pub(crate) fn choose_tab(&mut self, key: Key, value: String) {
+    /// Select a tab, or open an accordion section ("" closes all).
+    pub(crate) fn choose(&mut self, key: Key, value: String) {
         if self.active()
-            && let Some(choice) = self.mount.tabs.get_mut(&key)
+            && let Some(choice) = self.mount.choices.get_mut(&key)
         {
             *choice = value;
+            self.refresh();
+        }
+    }
+    /// Write a `$binding` from a native control that has no field, e.g. a dismissed Callout.
+    pub(crate) fn set_binding(&mut self, name: &str, value: Value) {
+        if self.active() {
+            self.inputs.set_state(name, value);
             self.refresh();
         }
     }
