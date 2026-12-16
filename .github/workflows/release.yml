@@ -13,6 +13,7 @@ permissions:
   contents: write
   pull-requests: write
   actions: write
+  id-token: write # crates.io trusted publishing
 
 concurrency:
   group: release
@@ -30,6 +31,22 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
+      # Publishing turns on by itself once Cargo.toml drops `publish = false`.
+      # A CARGO_REGISTRY_TOKEN secret wins; without one, the job signs in to
+      # crates.io through trusted publishing.
+      - name: Check crates.io publishing
+        id: crate
+        env:
+          HAS_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
+        run: |
+          publish=$(cargo metadata --no-deps --format-version 1 |
+            jq -r '.packages[] | select(.name == "openui-rune") | .publish == null')
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "trusted=$([[ $publish == true && $HAS_TOKEN != true ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Sign in to crates.io
+        id: crates-io
+        if: steps.crate.outputs.trusted == 'true'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
       - name: Prepare the release PR or publish
         uses: bruits/sampo/crates/sampo-github-action@54759656ab72a4667ec0d3d4a5bace03eb5d6006 # npm-sampo-v0.27.0
         with:
@@ -37,8 +54,12 @@ jobs:
           base-branch: main
           pr-branch: ${{ env.RELEASE_BRANCH }}
           create-github-release: true
+          # CI on macOS already built and tested this commit, and the Linux
+          # runner lacks Rune's system libraries.
+          cargo-args: --no-verify
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.crates-io.outputs.token }}
           SAMPO_RELEASE_BRANCH: main
       # Sampo bumps Cargo.toml, Cargo.lock and CHANGELOG.md. Move the Git tag in
       # the starter and install docs to match, then run CI on the PR, since

@@ -47,6 +47,17 @@ jobs:
         run: cargo doc --locked --no-deps
       - name: Prompt tests
         run: pnpm prompt:test
+      # Until Rune is on crates.io the crate can't be packaged with its Git
+      # dependencies, so only the file list is checked. After the switch this
+      # builds the packaged crate exactly as crates.io would.
+      - name: Crate package
+        run: |
+          if [[ $(cargo metadata --no-deps --format-version 1 |
+                  jq -r '.packages[] | select(.name == "openui-rune") | .publish == null') == true ]]; then
+            cargo publish --locked --dry-run
+          else
+            cargo package --locked --list
+          fi
 
   consumer:
     name: Independent Git consumer
