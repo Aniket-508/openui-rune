@@ -1,5 +1,11 @@
 # openui-rune
 
+## 0.4.0 — 2026-12-16
+
+### Minor changes
+
+- [aae39da](https://github.com/Aniket-508/openui-rune/commit/aae39da51241211e209074ebf7b09c5077354bdf) The renderer now draws with a black-and-white theme modelled on shadcn/ui's neutral zinc palette, exported as `openui_rune::theme(dark)` with its colours in `openui_rune::theme::zinc`. Cards are framed with a hairline border instead of Kit's accent rule. Callouts follow shadcn's Alert, buttons and badges its variants, and charts are greyscale. Only errors are red. Tables now fill the width they are given instead of staying at their minimum width. To keep your own look, pass your Kit theme to `openui_rune::render`. — Thanks @Aniket-508!
+
 ## 0.3.0 — 2026-12-16
 
 ### Minor changes
