@@ -48,4 +48,4 @@ Before moving the library into `Renderer::new`, export `library.spec()`. The val
 
 The schema includes the custom signature and the content slots that accept it. Saved responses carry a schema version; changing a definition can make old replies incompatible. Keep the original library when restoring those replies.
 
-See the [complete starter](https://github.com/Aniket-508/openui-rune/tree/v0.2.0/starter) for the button-to-host event path, or the [prompt generator](/streaming#generate-a-matching-system-prompt) for a server example.
+See the [complete starter](https://github.com/Aniket-508/openui-rune/tree/v0.3.0/starter) for the button-to-host event path, or the [prompt generator](/streaming#generate-a-matching-system-prompt) for a server example.
