@@ -1,13 +1,13 @@
 ---
 title: Custom components
-description: Let a model call a native Rune view by name. One definition sets the argument order in the parser and the schema in the prompt.
+description: Register a native Rune view the model can call by name, and give the model its schema.
 sidebar:
   icon: puzzle
 ---
 
 ## Register a view
 
-Start with the [quickstart](/quickstart) and replace `init` with this function. The model can now call `Badge("Ready")`. The text and style come from your Rust code, not from model-generated HTML.
+Replace `init` in the [quickstart](/quickstart) with this:
 
 ```rust
 fn init() -> Renderer {
@@ -32,20 +32,26 @@ start = Button("Start", @Set($status, "Running"))"#);
 }
 ```
 
-Press **Start**. The button changes `$status`, Rune evaluates the new property and the badge changes from **Build: Ready** to **Build: Running**. No model call is needed. The public playground only has the built-in catalog; run this example in the app where you registered `Badge`.
+Press **Start** and the badge changes from **Build: Ready** to **Build: Running**. The model only names `Badge` and its arguments; your Rust code draws it. The playground can't run this, since it has only the built-in components.
 
-## Define the contract
+## Rules
 
-- Use a unique uppercase component name. Define required parameters before optional ones. Their order determines what `Badge("Ready", "Deploy")` means.
-- Choose strings, numbers, booleans, string enums, lists, objects or unions of supported data types. Use `props.get("count").and_then(|v| v.as_f64())` for a number. `props.string` yields an empty string for missing or non-string data. Handle incomplete values while streaming.
-- These are **leaf views**: place them in `Stack`, `Card` or `TabItem` content. Custom child slots, action parameters and two-way bindings are not supported. Use built-in buttons and inputs to change the state read by a custom view.
-- The draw function receives borrowed props and a Kit theme. It can capture shared `Send + Sync + 'static` data. Use `props.key()` to scope descendant keys when the same component appears twice.
-- `register` returns a `RegistrationError` for conflicting definitions or unsupported schemas. Failed registration leaves the previous library intact. Clone the finished library to create multiple independent renderers.
+- Names start with an uppercase letter and can't reuse a built-in or registered name.
+- Arguments are positional, in the order you add them, and required ones come first. `Badge("Ready", "Deploy")` sets `label`, then `prefix`.
+- Parameters are plain data: strings, numbers, booleans, string enums, lists, objects, or unions of these. No actions, child components or two-way bindings.
+- Custom views are leaves inside `Stack`, `Card` or `TabItem`. Built-in buttons and inputs can change the state they read.
+- A bad definition makes `register` return a `RegistrationError` and leaves the library unchanged.
 
-## Give the model the same schema
+`props.string(name)` gives `""` for missing or non-string values. For other types, match on `props.get(name)`, such as `Some(openui_rune::Value::Num(n))`. It returns `None` while an argument is still streaming in. Key child elements with `props.key()`, since a component can appear more than once. Clone the library to share it between renderers.
 
-Before moving the library into `Renderer::new`, export `library.spec()`. The value is an ordered JSON LibrarySpec. For example, write it from a build utility using `std::fs::write("library.json", library.spec().to_string())?`. Pass the resulting object to `generateSystemPrompt` from `@openuidev/lang-core` on the server. Do not alphabetize properties or use the built-in catalog export for an extended library.
+## Give the model the schema
 
-The schema includes the custom signature and the content slots that accept it. Saved responses carry a schema version; changing a definition can make old replies incompatible. Keep the original library when restoring those replies.
+`library.spec()` returns the ordered LibrarySpec JSON, your views included. The parser reads the same spec. Export it before you move the library into `Renderer::new`:
 
-See the [complete starter](https://github.com/Aniket-508/openui-rune/tree/v0.4.0/starter) for the button-to-host event path, or the [prompt generator](/streaming#generate-a-matching-system-prompt) for a server example.
+```rust
+std::fs::write("library.json", library.spec().to_string())?;
+```
+
+On your server, pass it to `generateSystemPrompt` from `@openuidev/lang-core`, or use the [prompt generator](/streaming#generate-a-matching-system-prompt). Keep its property order.
+
+Registering a view changes the library version, and saved replies only load into a matching one. The [starter](https://github.com/Aniket-508/openui-rune/tree/v0.4.0/starter) is a complete app with a custom view and a host event.

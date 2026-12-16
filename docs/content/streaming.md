@@ -1,92 +1,65 @@
 ---
 title: Stream a response
-description: Pass ordered text deltas to one session. Each push reevaluates the partial program so the view can draw before the final chunk arrives.
+description: Feed a reply to the renderer as it arrives and draw each partial program.
 sidebar:
   icon: radio
 ---
 
-## One ordered stream
-
-Use the renderer directly when only one producer sends deltas at a time:
+## Stream a reply
 
 ```rust
 use openui_rune::Renderer;
 
 let mut ui = Renderer::default();
 ui.begin();
-assert!(ui.push("root = Stack([title])\n"));
-assert!(ui.push("title = TextContent(\"Ready\")"));
+assert!(ui.push("root = Stack([title, detail])\n"));
+assert!(ui.push("title = TextContent(\"Weekly orders\")\n"));
+assert!(ui.push("detail = TextContent(\"East"));
+assert!(ui.push(" coast: 245\")\n"));
 assert!(ui.finish());
 assert!(ui.diagnostics().is_empty());
 ```
 
-Call `ui.cancel()` to keep the partial view inactive. `ui.set_source(text)` replaces the response and discards edits. A `false` return means the operation was rejected. The short methods always target the current stream.
+Each `push` reparses what has arrived and redraws, so chunks can split statements anywhere. Push only the new decoded text, not JSON envelopes or the whole reply so far. Batch tokens and push once per frame.
 
-## Overlapping requests
+## What shows mid-stream
 
-If an older producer might still send data, retain the token from `let id = ui.begin()` with that request. Use `ui.session_mut().push(id, delta)` and `ui.session_mut().finish(id)` instead of the short methods. The examples below use this lower-level `RenderSession` API.
+Prompt the model to write `root` first and refer to content by name. Rune draws `title` before `detail` arrives.
 
-## Start with the layout
+| Phase | Entered by | Inputs | Buttons and queries |
+| --- | --- | --- | --- |
+| `Streaming` | `begin()` | Editable | Off |
+| `Finished` | `finish()` | Editable | On |
+| `Cancelled` | `cancel()` | Off | Off |
 
-Write `root` first and refer to the content by name. Rune can display `title` before the statement for `detail` is available. Chunks don't need to end on statement boundaries.
+`begin()` clears the previous reply. `cancel()` leaves the partial view on screen. Read the phase with `ui.session().phase()`.
 
-```rust
-use openui_rune::{Library, Phase, RenderSession};
+## Handle overlapping requests
 
-let mut reply = RenderSession::new(Library::default());
-let id = reply.begin();
-assert!(reply.push(id, "root = Stack([title, detail])\n"));
-assert!(reply.push(id, "title = TextContent(\"Weekly orders\")\n"));
-assert!(reply.push(id, "detail = TextContent(\"East"));
-assert!(reply.push(id, " coast: 245\")\n"));
-assert!(reply.finish(id));
-assert_eq!(reply.phase(), Phase::Finished);
-assert!(reply.diagnostics().is_empty());
-```
+`Renderer::push`, `finish` and `cancel` always target the latest stream. If an old request might still deliver text, keep the `StreamId` from `let id = ui.begin()` with that request and call `ui.session_mut().push(id, delta)` and `ui.session_mut().finish(id)`. Once a newer `begin()` runs, calls with the old ID return `false` and can't touch the new reply.
 
-In a real app, decode the transport first. Pass only newly received UTF-8 text to `push`, not JSON envelopes or the entire response so far. Preserve spaces and line breaks. Batch small deltas once per frame and let Rune redraw between batches. The [chat sample](https://github.com/Aniket-508/openui-rune/blob/main/examples/chat.rs) uses `split_inclusive('\n')` to preserve statement boundaries during replay.
+## Limits and diagnostics
 
-## End or cancel
+A reply can be at most 1 MiB of source. Going over cancels the stream and reports `limit-exceeded`. Stop feeding a stream once `push` returns `false`.
 
-| Call | Effect |
-| --- | --- |
-| `begin()` | Clears the previous mount and returns a new `StreamId`. The session enters `Streaming`. |
-| `push(id, delta)` | Appends to that stream. Inputs can be edited while more content arrives. Buttons remain disabled. |
-| `finish(id)` | Finalizes the parser. In `Finished`, buttons with actions can run and authorized queries can start. |
-| `cancel(id)` | Leaves the last partial view visible but inactive. The session enters `Cancelled`. |
-
-Keep the ID with the request that created it. If the user changes prompts, stop the old network request and begin a new stream. Late `push`, `finish` and `cancel` calls for the old ID return `false`; they cannot write into its replacement.
-
-Stop feeding a stream when `push` returns `false`. An OpenUI program is limited to **1 MiB** of UTF-8 source. Exceeding that limit cancels the session and reports `limit-exceeded`.
-
-## Inspect diagnostics
-
-An accepted `finish` means the session processed the end of the response, not that every statement was valid. Check `diagnostics()` for the current issues. `take_diagnostics()` reports changes only: `None` means unchanged and `Some(&[])` means the previous issues cleared.
-
-```rust
-if let Some(issues) = reply.take_diagnostics() {
-    for issue in issues {
-        eprintln!("{}: {}", issue.code, issue.message);
-    }
-}
-```
-
-Use `statement_id`, `component`, `path` and `hint` when present to point the author to the source of a problem. A forward reference can resolve later in the stream, so avoid treating missing content as a final error before `finish`.
+`finish` returning `true` means the stream ended, not that every statement was valid. Check `diagnostics()`. On a session, `take_diagnostics()` returns `None` when nothing changed, and `Some(&[])` once earlier problems clear. Each issue has a `code` and `message`, and often a `statement_id` or `hint`. Content that is missing mid-stream may still arrive, so wait for `finish` before calling it an error.
 
 ## Replace, edit or restore
 
-- `replace(source)` loads a new complete reply and discards old user state.
-- `update(source)` replaces the full source of the **same** reply while retaining edits and control identity.
-- `apply_patch(patch)` merges changed statements into a finished reply. Collect the entire edit before applying it. Don't call `begin()` for an edit you intend to merge.
-- `stored_message()` encodes the program and form state. `load_message(text)` restores a compatible saved reply. An unfinished marked reply is display-only. Treat saved field values as user data.
+These `RenderSession` methods are reached through `session_mut()`:
+
+- `replace(source)` loads a new complete reply and drops user input. `Renderer::set_source` calls it.
+- `update(source)` swaps in the full source of the same reply and keeps user input.
+- `apply_patch(patch)` merges changed statements into a finished reply. Collect the whole edit first, and don't call `begin()` for it.
+- `stored_message()` saves the program with what the user changed, and `load_message(text)` restores it. A reply saved mid-stream loads as display-only.
 
 ## Generate a matching system prompt
 
-For a live model, describe the components this renderer actually supports. From the repository root, export the same ordered library specification the parser uses and pipe it into the bundled prompt generator. This step needs Node.js and pnpm; running the desktop renderer does not.
+From the repository root, export the library spec and pipe it into the bundled generator. This needs Node.js and pnpm:
 
 ```sh
 pnpm install
 cargo run --locked --quiet --example spec | node prompt/generate.mjs > system-prompt.txt
 ```
 
-Use the resulting text as the model's system prompt on your server. The [generator](https://github.com/Aniket-508/openui-rune/blob/main/prompt/generate.mjs) includes form and chart examples. Keep property order intact if you transport the spec through another service: it determines each component's positional arguments. Keep model credentials and [tool authorization](/actions) in the host, not in `.oui` source.
+Use the output as the model's system prompt on your server. If you [registered views](/custom-components), pipe in your own `library.spec()` instead, with its property order intact. Keep model keys and [tool authorization](/actions) on the host.

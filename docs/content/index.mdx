@@ -1,29 +1,42 @@
 ---
 title: OpenUI for Rune
-description: Add streaming, interactive OpenUI Lang responses to your Rune app. Use 42 built-in components with the official OpenUI signatures, or register native views from your own design system.
+description: Render streaming, interactive OpenUI Lang replies as native Rune views.
 sidebar:
   label: Overview
   icon: book-open
 ---
 
-## Install the renderer
+OpenUI for Rune renders OpenUI Lang, the UI language models write, as native Rune views. It includes the 42 official OpenUI components, and you can register your own.
 
-Already using the [compatible Rune revision and workspace patches](/quickstart)? Run this in your app:
+## Install
+
+Your workspace needs the [Rune revision and patches](/quickstart) this release targets. Then:
 
 ```sh
 cargo add openui-rune --git https://github.com/Aniket-508/openui-rune --tag v0.4.0
 ```
 
-Starting from scratch? [Create a Rust app](/quickstart) with the complete manifest, or [embed the renderer](/embedding) in existing state. Cargo fetches the renderer and its language runtime, [openui-lang](https://crates.io/crates/openui-lang). You don't have to clone the demo repository.
+Cargo also fetches the language runtime, [openui-lang](https://crates.io/crates/openui-lang).
 
-<a class="pass not-prose" href="/playground/" data-astro-reload="">
-  <span class="label">Open playground <span aria-hidden="true">→</span></span>
-  <span class="stub">WebAssembly</span>
-</a>
+## Stream a reply
 
-## Price a ticket
+Push the model's text into a `Renderer` as it arrives. The view redraws after every push.
 
-Paste this four-line OpenUI Lang program into the playground. It starts with two guests at \$24 each. Press **Add guest** to change the total from \$48 to \$72 without another model call.
+```rust
+use openui_rune::Renderer;
+
+fn show(deltas: impl IntoIterator<Item = String>) -> Renderer {
+    let mut ui = Renderer::default();
+    ui.begin();
+    for delta in deltas {
+        ui.push(&delta);
+    }
+    ui.finish(); // buttons enable once the reply is complete
+    ui
+}
+```
+
+Say the model sends this:
 
 ```text counter.oui
 root = Stack([total, add])
@@ -32,21 +45,24 @@ total = TextContent("Total: $" + $guests * 24, "large-heavy")
 add = Button("Add guest", @Set($guests, $guests + 1))
 ```
 
-`root` lists the controls in display order. The `$` prefix marks a state variable. `@Set` changes its value, so Rune redraws the text that depends on it. No Rust callback has to know the ticket price.
+It shows a \$48 total. **Add guest** raises it to \$72. The state lives in the reply, so this needs no Rust code and no second model call.
 
-## Send the selection to Rust
+<a class="pass not-prose" href="/playground/" data-astro-reload="">
+  <span class="label">Try it in the playground <span aria-hidden="true">→</span></span>
+  <span class="stub">WebAssembly</span>
+</a>
 
-<a href="/playground/#tickets" data-astro-reload="">Open the full ticket example</a> and press **Confirm selection**. That button uses `@ToAssistant` to send the host a message and a snapshot of the current state. The host decides what to do next. This demo records the selection without placing an order.
+To reach your app, a reply uses `@ToAssistant`. In the <a href="/playground/#tickets" data-astro-reload="">ticket example</a>, **Confirm selection** sends a message and a snapshot of the state. Read it with `drain_events()`.
 
-![Desktop Rune chat after adding two guests. The ticket total is $96 and the host event shows four guests beside the original source.](/tickets.webp)
+![The ticket example after adding two guests. The total is $96 and the host event shows $guests = 4 beside the source.](/tickets.webp)
 
-## Choose a starting point
+## Next steps
 
-- [Quickstart](/quickstart) — install the dependency and run a standalone Rune app.
-- [Custom components](/custom-components) — register a native view and export its model-facing schema.
-- [Embed a response](/embedding) — mount a session in a Rune view and collect its events.
-- [Stream a response](/streaming) — handle partial text, cancellation and edits.
-- [Actions and forms](/actions) — validate fields and inspect the submitted payload.
-- [Component reference](/components) — look up positional arguments and defaults.
+- [Quickstart](/quickstart): create an app and open a window.
+- [Embed a response](/embedding): mount a reply inside your own view.
+- [Stream a response](/streaming): partial text, cancellation and edits.
+- [Actions and forms](/actions): validation and submitted values.
+- [Custom components](/custom-components): register a native view.
+- [Component reference](/components): arguments and defaults.
 
-[Browse the Rust source on GitHub](https://github.com/Aniket-508/openui-rune)
+[Source on GitHub](https://github.com/Aniket-508/openui-rune)
