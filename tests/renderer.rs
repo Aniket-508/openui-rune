@@ -1,4 +1,4 @@
-use openui_rune::{Phase, RenderSession, kit, render};
+use openui_rune::{Phase, RenderSession, Value, kit, render};
 use rune::{App, AppSpec, Cx, El, Env, Key, KeyEvent, Runtime};
 use serde_json::json;
 
@@ -108,7 +108,7 @@ fn native_signup_validates_then_emits_once() {
     assert!(rt.a11y_json().contains("Email"));
     tap(&mut rt, &submit);
     assert!(rt.state.drain_events().is_empty());
-    assert!(rt.a11y_json().contains("This field is required."));
+    assert!(rt.a11y_json().contains("This field is required"));
     type_text(&mut rt, "Ada");
     rt.key(KeyEvent::from(Key::Tab));
     rt.frame(0.02);
@@ -224,10 +224,10 @@ fn stream_boundaries_isolation_and_recovery() {
     assert!(s.finish(next));
     let mut t = init();
     assert!(t.replace(s.source()));
-    assert_eq!(s.evaluation().root(), t.evaluation().root());
+    assert_eq!(s.runtime().tree().0, t.runtime().tree().0);
     assert_ne!(s.widget_key("submitBtn"), t.widget_key("submitBtn"));
     assert!(s.replace("root = 1\nfallback = Stack([])"));
-    assert!(s.evaluation().root().is_none());
+    assert!(s.runtime().tree().0.is_none());
     assert!(!s.take_diagnostics().unwrap().is_empty());
     assert!(s.replace("root = Stack([])"));
     assert!(s.take_diagnostics().unwrap().is_empty());
@@ -285,7 +285,8 @@ fn edits_history_and_denied_urls() {
     assert!(t.load_message(&stored));
     assert!(t.press("b"));
     let event = t.drain_events().pop().unwrap();
-    assert_eq!(event.form_state["q"]["value"], "kept");
+    // A bound field writes its `$variable`, not a form field.
+    assert_eq!(event.form_state["$q"], "kept");
     assert_eq!(event.params["context"], false);
     assert!(!t.load_message("]]>openui:content?library=wrong\nroot = Stack([])\n]]>openui:end"));
     assert!(!t.press("b"));
@@ -346,15 +347,10 @@ fn new_inputs_keep_values_across_a_streamed_reparse() {
     rt.frame(0.02);
     let s = &mut rt.state;
     assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
-    assert_eq!(
-        s.state("$alerts")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("email")
-            .and_then(|v| v.as_bool()),
-        Some(true)
-    );
+    let Some(Value::Map(alerts)) = s.state("$alerts") else {
+        panic!("{:?}", s.state("$alerts"));
+    };
+    assert_eq!(alerts.get("email"), Some(&Value::Bool(true)));
     assert!(s.press("save"));
     let event = s.drain_events().pop().expect("valid form submits");
     let form = &event.form_state["prefs"];

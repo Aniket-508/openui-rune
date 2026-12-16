@@ -78,7 +78,7 @@ impl Renderer {
         self.session.diagnostics()
     }
 
-    /// The underlying session: document, state, stored messages and tools.
+    /// The underlying session: runtime, state, stored messages and tools.
     pub fn session(&self) -> &RenderSession {
         &self.session
     }

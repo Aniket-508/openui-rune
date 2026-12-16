@@ -31,7 +31,7 @@ Pass a rules object as the fourth argument to `Input` or `Select`. The renderer 
 | --- | --- |
 | `required: true` | Reject an empty value. |
 | `email: true` | Check email format. The `"email"` input type alone only sets the input mode. |
-| `url: true` | Require an absolute URL with a host. |
+| `url: true` | Require an absolute URL, such as `https://example.com`. |
 | `numeric: true` | Require a parseable numeric prefix. Check the entire value in your host before using it as a number. |
 | `min`, `max` | Set inclusive numeric bounds. |
 | `minLength`, `maxLength` | Bound text length in UTF-16 code units. |
@@ -55,7 +55,7 @@ With a valid email, pressing **Submit** queues a `HostEvent`. This is how the ev
 }
 ```
 
-Read the queue in the [Rune host](/embedding). Rust calls the `type` field `kind` and uses snake case for the remaining fields. `form_name` is optional. Inside a form, `form_state` is scoped to that form; outside it, the snapshot includes top-level state variables and unscoped fields.
+Read the queue in the [Rune host](/embedding). Rust calls the `type` field `kind` and uses snake case for the remaining fields. `form_name` is optional. Inside a form, `form_state` is scoped to that form; outside it, the snapshot holds the page state: `$` variables, unscoped fields, and each form's fields under its name. A field bound to a `$variable` appears only as that variable, and a field the user hasn't changed is left out.
 
 ```rust
 for event in reply.drain_events() {

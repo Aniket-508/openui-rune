@@ -2,9 +2,9 @@
 use crate::{
     Phase, RenderSession,
     catalog::Kind,
-    mount::{Control, Key, Mount, Node, items, string},
+    mount::{Control, Key, Mount, Node, Read, binding, items, string},
 };
-use openui::{Element, Value};
+use openui_lang::{Element, Value, js};
 use rune::{Color, El, Shape, Span, TextEdit, TextStyle, Tx, canvas, col, rich, row, text};
 use rune_kit_core::{
     Accordion, AccordionItem, Badge, BadgeVariant, BarChart, Button, ButtonVariant, Callout,
@@ -110,12 +110,8 @@ impl<
         if s.mount.hidden.contains(&key) {
             return col();
         }
-        let Some(kind) = Kind::from_name(e.component()) else {
-            return s
-                .views
-                .as_ref()
-                .and_then(|lib| lib.draw(e, key, k))
-                .unwrap_or_else(col);
+        let Some(kind) = Kind::from_name(&e.name) else {
+            return s.views.draw(e, key, k).unwrap_or_else(col);
         };
         let el = match kind {
             Kind::Stack => self.children(stack(e), node, "children"),
@@ -125,11 +121,11 @@ impl<
             }
             Kind::CardHeader => {
                 let mut header = col().gap(2.).w_full().min_w(0.);
-                if let Some(title) = e.prop("title").and_then(Value::as_str) {
+                if let Some(title) = e.props.get("title").and_then(Value::as_str) {
                     let style = TextStyle::new(k.text_size(16.), 620.).lh(k.text_size(22.));
                     header = header.child(paragraph(title, style, k.c.text_base));
                 }
-                if let Some(subtitle) = e.prop("subtitle").and_then(Value::as_str) {
+                if let Some(subtitle) = e.props.get("subtitle").and_then(Value::as_str) {
                     header = header.child(paragraph(subtitle, k.ty.small, k.c.text_muted));
                 }
                 header
@@ -150,13 +146,12 @@ impl<
                 k,
             ),
             Kind::Callout => {
-                let binding = e
-                    .props()
-                    .iter()
-                    .find(|p| p.name() == "visible")
-                    .and_then(|p| p.binding())
-                    .map(str::to_owned);
-                let shown = e.prop("visible").and_then(Value::as_bool);
+                let binding = binding(e, "visible").map(str::to_owned);
+                let shown = match &binding {
+                    Some(name) => s.state(name),
+                    None => e.props.get("visible"),
+                }
+                .and_then(Read::bool);
                 if binding.is_some() && shown != Some(true) {
                     return col();
                 }
@@ -193,7 +188,7 @@ impl<
                     .role("img")
                     .label(alt)
                     .child(paragraph(alt, k.ty.ui_medium, k.c.text_muted).a11y_hidden());
-                if let Some(src) = e.prop("src").and_then(Value::as_str) {
+                if let Some(src) = e.props.get("src").and_then(Value::as_str) {
                     frame = frame.child(
                         text(src)
                             .font(k.ty.small)
@@ -232,7 +227,7 @@ impl<
                 };
                 let label = string(e, "label");
                 let mut wrapper = Field::new().label(label).error_opt(field.error.as_deref());
-                if let Some(hint) = e.prop("hint").and_then(Value::as_str) {
+                if let Some(hint) = e.props.get("hint").and_then(Value::as_str) {
                     wrapper = wrapper.suffix(hint);
                 }
                 wrapper.control(self.draw(input, Some(label))).build(k)
@@ -265,7 +260,7 @@ impl<
             }
             Kind::Button => {
                 let enabled = s.phase() == Phase::Finished
-                    && s.mount.buttons.get(&key).is_some_and(|b| b.steps.is_some());
+                    && s.mount.buttons.get(&key).is_some_and(|b| b.plan.is_some());
                 button(e, key, rev, enabled, write).build(k)
             }
             Kind::Tabs => {
@@ -357,8 +352,8 @@ impl<
             Kind::Table => self.table(node),
             Kind::TagBlock => {
                 let mut tags = row().gap(6.).flex_wrap().w_full();
-                for tag in e.prop("tags").and_then(Value::as_array).unwrap_or_default() {
-                    tags = tags.child(Badge::new(tag.to_js_string()).build(k));
+                for tag in e.props.get("tags").and_then(Read::list).unwrap_or_default() {
+                    tags = tags.child(Badge::new(js::to_string(tag)).build(k));
                 }
                 tags
             }
@@ -453,8 +448,9 @@ impl<
                     return col();
                 };
                 let rows = e
-                    .prop("rows")
-                    .and_then(Value::as_f64)
+                    .props
+                    .get("rows")
+                    .and_then(Read::num)
                     .map_or(3, |r| r.clamp(1., 24.) as usize);
                 TextArea::new(edit)
                     .rows(rows)
@@ -508,10 +504,10 @@ impl<
                 // Kit draws RadioGroup::label as visible text; FormControl already shows it,
                 // so name the group for assistive tech only, like the checkbox groups.
                 let mut group = RadioGroup::new().invalid(invalid).disabled(!s.active());
-                for item in items(e, "items").filter(|i| i.component() == "RadioItem") {
+                for item in items(e, "items").filter(|i| i.name == "RadioItem") {
                     let value = string(item, "value").to_owned();
                     let mut radio = RadioItem::new(string(item, "label"), field.text() == value);
-                    if let Some(d) = item.prop("description").and_then(Value::as_str) {
+                    if let Some(d) = item.props.get("description").and_then(Value::as_str) {
                         radio = radio.description(d);
                     }
                     group = group.item(radio.on_select(move |state: &mut S| {
@@ -524,14 +520,15 @@ impl<
                 let checks = control == Control::CheckBoxes;
                 let item_kind = if checks { "CheckBoxItem" } else { "SwitchItem" };
                 let mut group = col().gap(8.).w_full().role("group").label(label);
-                for item in items(e, "items").filter(|i| i.component() == item_kind) {
+                for item in items(e, "items").filter(|i| i.name == item_kind) {
                     let name = string(item, "name").to_owned();
                     let on = field.checked(&name);
                     let title = item
-                        .prop("label")
+                        .props
+                        .get("label")
                         .and_then(Value::as_str)
                         .unwrap_or(string(item, "name"));
-                    let description = item.prop("description").and_then(Value::as_str);
+                    let description = item.props.get("description").and_then(Value::as_str);
                     let toggle = move |state: &mut S| {
                         write(state).check_at(key, &name, !on);
                     };
@@ -562,11 +559,11 @@ impl<
         let (e, key, k, write) = (node.e, node.key, self.kit, self.write);
         let s = (self.read)(self.state);
         let mut item = ListRow::new(string(e, "title")).key(key.id()).leading(lead);
-        if let Some(subtitle) = e.prop("subtitle").and_then(Value::as_str) {
+        if let Some(subtitle) = e.props.get("subtitle").and_then(Value::as_str) {
             item = item.description(subtitle);
         }
         if s.mount.buttons.contains_key(&key) {
-            if let Some(label) = e.prop("actionLabel").and_then(Value::as_str) {
+            if let Some(label) = e.props.get("actionLabel").and_then(Value::as_str) {
                 item = item.trailing(text(label).font(k.ty.small).color(k.c.text_muted));
             }
             item = item
@@ -587,19 +584,18 @@ impl<
         let s = read(self.state);
         let columns: Vec<_> = node
             .children("columns")
-            .filter(|c| c.e.component() == "Col")
+            .filter(|c| c.e.name == "Col")
             .collect();
         if columns.is_empty() {
             return col();
         }
         let mut count = 0;
-        // Plain cells keep their Value (an Arc clone); component cells become
-        // owned descriptions so the 'static cell closure can draw them.
+        // Cells become owned descriptions so the 'static cell closure can draw them.
         let mut cells: Vec<Vec<Cellish>> = Vec::with_capacity(columns.len());
         for column in &columns {
             let mut parts = column.children("data");
-            let data = column.e.prop("data");
-            let values = data.and_then(Value::as_array).unwrap_or(match data {
+            let data = column.e.props.get("data");
+            let values = data.and_then(Read::list).unwrap_or(match data {
                 Some(v @ Value::Element(_)) => std::slice::from_ref(v),
                 _ => &[],
             });
@@ -614,7 +610,7 @@ impl<
                             .map_or(Cellish::Text(String::new()), |n| {
                                 Cellish::of(n, s.phase() == Phase::Finished, s)
                             }),
-                        v => Cellish::Text(v.to_js_string()),
+                        v => Cellish::Text(js::to_string(v)),
                     })
                     .collect(),
             );
@@ -700,7 +696,7 @@ enum Cellish {
 impl Cellish {
     fn of(node: Node, finished: bool, s: &RenderSession) -> Self {
         let e = node.e;
-        match e.component() {
+        match e.name.as_str() {
             "Tag" => Self::Tag {
                 text: string(e, "text").into(),
                 variant: string(e, "variant").into(),
@@ -714,12 +710,12 @@ impl Cellish {
                     && s.mount
                         .buttons
                         .get(&node.key)
-                        .is_some_and(|b| b.steps.is_some()),
+                        .is_some_and(|b| b.plan.is_some()),
             },
             _ => Self::Text(
                 ["text", "label", "title"]
                     .into_iter()
-                    .find_map(|p| e.prop(p)?.as_str())
+                    .find_map(|p| e.props.get(p)?.as_str())
                     .unwrap_or_default()
                     .into(),
             ),
@@ -769,7 +765,7 @@ fn stack(e: &Element) -> El {
     } else {
         col()
     };
-    let wrap = e.prop("wrap").and_then(Value::as_bool) == Some(true);
+    let wrap = e.props.get("wrap").and_then(Read::bool) == Some(true);
     b = match string(e, "justify") {
         // Upstream keeps wrapped rows left-aligned instead of uneven gutters.
         "between" if wrap => b,
@@ -845,8 +841,9 @@ fn step(e: &Element, k: &Kit) -> El {
 }
 fn thumbnail(e: &Element, k: &Kit) -> El {
     let alt = e
-        .prop("image")
-        .and_then(Value::as_object)
+        .props
+        .get("image")
+        .and_then(Read::map)
         .and_then(|i| i.get("alt"))
         .and_then(Value::as_str)
         .unwrap_or_default();
@@ -1078,7 +1075,7 @@ fn legend<'a>(names: impl Iterator<Item = &'a str>, k: &Kit) -> El {
     legend
 }
 fn axis(group: El, e: &Element, name: &str, k: &Kit) -> El {
-    match e.prop(name).and_then(Value::as_str) {
+    match e.props.get(name).and_then(Value::as_str) {
         Some(label) => group.child(
             text(label.to_owned())
                 .font(k.ty.small)
@@ -1088,29 +1085,31 @@ fn axis(group: El, e: &Element, name: &str, k: &Kit) -> El {
     }
 }
 fn number(v: &Value) -> f32 {
-    v.as_f64().map_or(f32::NAN, |f| f as f32)
+    v.num().map_or(f32::NAN, |f| f as f32)
 }
 fn bars(node: Node, kind: Kind, k: &Kit) -> El {
     let e = node.e;
     let horizontal = kind == Kind::HorizontalBarChart;
     let labels = e
-        .prop("labels")
-        .and_then(Value::as_array)
+        .props
+        .get("labels")
+        .and_then(Read::list)
         .unwrap_or_default();
     let series: Vec<_> = node
         .children("series")
-        .filter(|i| i.e.component() == "Series")
+        .filter(|i| i.e.name == "Series")
         .collect();
     let values = |s: &Node| -> Vec<f32> {
-        s.e.prop("values")
-            .and_then(Value::as_array)
+        s.e.props
+            .get("values")
+            .and_then(Read::list)
             .unwrap_or_default()
             .iter()
             .map(number)
             .collect()
     };
     // Series sharing a stack id draw as one bar per label.
-    let stack_groups = e.prop("stackGroups").and_then(Value::as_object);
+    let stack_groups = e.props.get("stackGroups").and_then(Read::map);
     let mut groups: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
     for (i, s) in series.iter().enumerate() {
         let id = if string(e, "variant") == "stacked" {
@@ -1132,11 +1131,11 @@ fn bars(node: Node, kind: Kind, k: &Kit) -> El {
             let category = string(s.e, "category");
             let mut bars = BarChart::new(s.key.id())
                 .label(category)
-                .bars(labels.iter().map(Value::to_js_string).zip(values(s)));
+                .bars(labels.iter().map(js::to_string).zip(values(s)));
             if horizontal {
                 bars = bars.horizontal();
             }
-            if let Some(h) = e.prop("height").and_then(Value::as_f64) {
+            if let Some(h) = e.props.get("height").and_then(Read::num) {
                 bars = bars.height(h.clamp(80., 800.) as f32);
             }
             plots = plots.child(
@@ -1167,8 +1166,9 @@ fn bars(node: Node, kind: Kind, k: &Kit) -> El {
             }
         }
         let height = e
-            .prop("height")
-            .and_then(Value::as_f64)
+            .props
+            .get("height")
+            .and_then(Read::num)
             .map_or(200., |h| h.clamp(80., 800.) as f32);
         let plot = stacked(labels, &data, &groups, max, horizontal, k);
         group = group.child(if horizontal { plot } else { plot.h(height) });
@@ -1209,7 +1209,7 @@ fn stacked(
         }
         shape
     };
-    let names = labels.iter().map(Value::to_js_string);
+    let names = labels.iter().map(js::to_string);
     if horizontal {
         let mut rows = col().gap(6.).w_full();
         for (l, name) in names.enumerate() {
@@ -1290,24 +1290,23 @@ fn stacked(
 fn lines(node: Node, k: &Kit) -> El {
     let e = node.e;
     let labels = e
-        .prop("labels")
-        .and_then(Value::as_array)
+        .props
+        .get("labels")
+        .and_then(Read::list)
         .unwrap_or_default();
-    let mut chart = LineChart::new(node.key.id()).labels(labels.iter().map(Value::to_js_string));
-    for s in node
-        .children("series")
-        .filter(|i| i.e.component() == "Series")
-    {
+    let mut chart = LineChart::new(node.key.id()).labels(labels.iter().map(js::to_string));
+    for s in node.children("series").filter(|i| i.e.name == "Series") {
         let values: Vec<f32> =
-            s.e.prop("values")
-                .and_then(Value::as_array)
+            s.e.props
+                .get("values")
+                .and_then(Read::list)
                 .unwrap_or_default()
                 .iter()
                 .map(number)
                 .collect();
         chart = chart.series(string(s.e, "category"), values);
     }
-    if let Some(h) = e.prop("height").and_then(Value::as_f64) {
+    if let Some(h) = e.props.get("height").and_then(Read::num) {
         chart = chart.height(h.clamp(80., 800.) as f32);
     }
     let group = axis(col().gap(6.).w_full(), e, "yLabel", k).child(chart.build(k));
@@ -1316,12 +1315,14 @@ fn lines(node: Node, k: &Kit) -> El {
 fn pie(e: &Element, k: &Kit) -> El {
     const VIEW: f32 = 100.;
     let labels = e
-        .prop("labels")
-        .and_then(Value::as_array)
+        .props
+        .get("labels")
+        .and_then(Read::list)
         .unwrap_or_default();
     let values: Vec<f32> = e
-        .prop("values")
-        .and_then(Value::as_array)
+        .props
+        .get("values")
+        .and_then(Read::list)
         .unwrap_or_default()
         .iter()
         .map(|v| number(v).max(0.))
@@ -1360,10 +1361,10 @@ fn pie(e: &Element, k: &Kit) -> El {
     let summary = labels
         .iter()
         .zip(&values)
-        .map(|(l, v)| format!("{}: {v}", l.to_js_string()))
+        .map(|(l, v)| format!("{}: {v}", js::to_string(l)))
         .collect::<Vec<_>>()
         .join(", ");
-    let names: Vec<_> = labels.iter().map(Value::to_js_string).collect();
+    let names: Vec<_> = labels.iter().map(js::to_string).collect();
     col()
         .w_full()
         .gap(10.)

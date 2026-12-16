@@ -349,10 +349,8 @@ fn inspector(s: &Chat) -> El {
     if let Some(name) = EXAMPLES[s.selected].binding {
         status = status.child(label("Live binding", 13., 600., 0xabb2cf).key("binding-label"));
         if let Some(value) = s.session.state(name) {
-            status = status.child(
-                source(&format!("{name} = {}", openui_rune::json_value(value)))
-                    .key("binding-value"),
-            );
+            status =
+                status.child(source(&format!("{name} = {}", value.to_json())).key("binding-value"));
         }
     } else if s.event.is_none() {
         status = status

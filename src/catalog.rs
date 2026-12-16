@@ -1,10 +1,11 @@
 //! The Rune component ABI, matching the official `openuiLibrary` by name and
 //! positional signature. Append optional parameters; never move existing slots.
-//! [`export`] writes the very same definitions used to parse a response.
+//! [`export`] writes the very same definitions the parser library is built from.
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
-use openui::{ComponentDef, Library, Param, Type, Value};
+use crate::{ComponentDef, Param, Type, component::reference};
+use openui_lang::{Value, ordered::OJ};
 use serde_json::{Value as Json, json};
 
 pub const ID: &str = "openui-rune";
@@ -49,23 +50,25 @@ kinds! {
     Buttons, Button,
 }
 
-static LIBRARY: LazyLock<Library> =
-    LazyLock::new(|| build(&[]).expect("invalid Rune component catalog"));
+/// The built-in catalog: its exported LibrarySpec and the parser library read from it.
+pub(crate) static CATALOG: LazyLock<(Json, Arc<openui_lang::Library>)> = LazyLock::new(|| {
+    let spec = export(&build(&[]), ID, VERSION);
+    let parser = Arc::new(parser(&spec));
+    (spec, parser)
+});
 
-pub(crate) fn build(custom: &[ComponentDef]) -> Result<Library, openui::LibraryError> {
-    let mut builder = Library::builder().root(Kind::Stack.name());
-    for &kind in Kind::ALL {
-        builder = builder.component(kind.definition(custom));
-    }
-    for def in custom {
-        builder = builder.component(def.clone());
-    }
-    builder.build()
+/// The built-in definitions followed by `custom`, whose names join the content slots.
+pub(crate) fn build(custom: &[ComponentDef]) -> Vec<ComponentDef> {
+    Kind::ALL
+        .iter()
+        .map(|kind| kind.definition(custom))
+        .chain(custom.iter().cloned())
+        .collect()
 }
 
-/// A cheap handle to the validated definitions, shared across response sessions.
-pub fn library() -> Library {
-    LIBRARY.clone()
+/// The parser library for a LibrarySpec, its keys read in positional order.
+pub(crate) fn parser(spec: &Json) -> openui_lang::Library {
+    openui_lang::Library::from_ordered(&OJ::from_json(spec))
 }
 
 fn slot<const N: usize>(kinds: [Kind; N]) -> Type {
@@ -293,7 +296,7 @@ impl Kind {
             Form => component("Give each form a unique name. Fields appear above the buttons.")
                 .param(Param::required("name", String))
                 .param(Param::required("buttons", slot([Buttons])))
-                .param(Param::optional("fields", Type::list(slot([FormControl]))).with_default(Value::array([]))),
+                .param(Param::optional("fields", Type::list(slot([FormControl]))).with_default(json!([]))),
             FormControl => component("Label one input. Use hint for short help text.")
                 .param(Param::required("label", String))
                 .param(Param::required("input", slot([Input, TextArea, Select, CheckBoxGroup, RadioGroup])))
@@ -362,118 +365,68 @@ impl Kind {
         }
     }
 
-    fn param(self, name: &str) -> Option<&'static Param> {
-        LIBRARY
-            .component(self.name())?
-            .params()
-            .iter()
-            .find(|p| p.name() == name)
-    }
-
     /// Optional props may be absent in an evaluated element even with a schema default.
     pub fn default_value(self, prop: &str) -> Option<&'static Value> {
-        self.param(prop)?.default_value()
+        CATALOG
+            .1
+            .component(self.name())?
+            .params
+            .iter()
+            .find(|p| p.name == prop)?
+            .default
+            .as_ref()
     }
 }
 
-pub(crate) fn accepts(lib: &Library, parent: &str, slot: &str, child: &str) -> bool {
+/// Whether `child` may fill `slot` of `parent`: the slot's schema (or its list
+/// items) is unconstrained, or refers to `child` directly or in an `anyOf`.
+pub(crate) fn accepts(lib: &openui_lang::Library, parent: &str, slot: &str, child: &str) -> bool {
     let Some(param) = lib
         .component(parent)
-        .and_then(|c| c.params().iter().find(|p| p.name() == slot))
+        .and_then(|c| c.params.iter().find(|p| p.name == slot))
     else {
         return false;
     };
-    let ty = match param.ty() {
-        Type::List(item) => item.as_ref(),
-        ty => ty,
+    let Some(mut schema) = param.schema.as_ref() else {
+        return true;
     };
-    match ty {
-        Type::Any => true,
-        Type::Component(names) => names.is_empty() || names.iter().any(|name| name == child),
-        _ => false,
+    if schema.get("type").and_then(Json::as_str) == Some("array") {
+        match schema.get("items") {
+            Some(items) => schema = items,
+            None => return true,
+        }
     }
-}
-
-fn reference(name: &str) -> Json {
-    json!({"$ref": format!("#/$defs/{name}")})
-}
-
-// Only the types used in this catalog. The signature comes directly from openui,
-// including $binding<T>, which is deliberately absent from the JSON Schema.
-fn schema(ty: &Type) -> Json {
-    match ty {
-        Type::Any => json!({}),
-        Type::String => json!({"type": "string"}),
-        Type::Number => json!({"type": "number"}),
-        Type::Boolean => json!({"type": "boolean"}),
-        Type::Enum(values) if values.iter().any(|v| v.as_str().is_none()) => {
-            json!({"enum": values.iter().map(crate::json_value).collect::<Vec<_>>()})
-        }
-        Type::Enum(values) => json!({
-            "type": "string",
-            "enum": values.iter().map(|v| v.as_str().expect("string enum")).collect::<Vec<_>>(),
-        }),
-        Type::List(item) => {
-            let mut array = json!({"type": "array"});
-            array["items"] = schema(item);
-            array
-        }
-        Type::Object(fields) => object_schema(fields),
-        Type::Component(names) if names.len() == 1 => reference(&names[0]),
-        Type::Component(names) if !names.is_empty() => {
-            let mut union = json!({});
-            union["anyOf"] = names.iter().map(|name| reference(name)).collect();
-            union
-        }
-        Type::Union(options) => {
-            let mut union = json!({});
-            union["anyOf"] = options.iter().map(schema).collect();
-            union
-        }
-        Type::Action(names) if names.is_empty() => reference("ActionExpression"),
-        _ => panic!("missing LibrarySpec encoding for {ty:?}"),
+    let names = |s: &Json| {
+        s.get("$ref")?
+            .as_str()?
+            .strip_prefix("#/$defs/")
+            .map(str::to_owned)
+    };
+    match schema.get("anyOf").and_then(Json::as_array) {
+        Some(options) => options.iter().any(|o| names(o).as_deref() == Some(child)),
+        None if schema.as_object().is_some_and(|o| o.is_empty()) => true,
+        None => names(schema).as_deref() == Some(child),
     }
-}
-
-fn object_schema(params: &[Param]) -> Json {
-    let mut object = json!({"type": "object", "properties": {}});
-    let mut required = Vec::new();
-    // Positional order is property order. Upstream allows a required parameter
-    // after optional ones (`SwitchItem(label?, description?, name)`), so no ordering check.
-    for param in params {
-        let mut prop = schema(param.ty());
-        if let Some(default) = param.default_value() {
-            prop["default"] = crate::json_value(default);
-        }
-        if param.is_required() {
-            required.push(Json::from(param.name()));
-        }
-        object["properties"][param.name()] = prop;
-    }
-    object["required"] = Json::Array(required);
-    object
 }
 
 /// The versioned OpenUI LibrarySpec for `generateSystemPrompt` on the server.
 /// Preserve insertion order when transporting it: property order defines the ABI.
-pub(crate) fn export(library: &Library, id: &str, version: &str) -> Json {
+pub(crate) fn export(defs: &[ComponentDef], id: &str, version: &str) -> Json {
     let mut spec = json!({
-        "id": id, "version": version, "root": library.root(),
+        "id": id, "version": version, "root": Kind::Stack.name(),
         "schema": {"type": "object", "properties": {}, "$defs": {}, "functions": {}, "actions": {}},
         "components": {}, "functions": {}, "actions": {},
     });
-    for component in library.components() {
-        let name = component.name();
-        let mut def = object_schema(component.params());
-        def["description"] = Json::from(component.description());
+    for def in defs {
+        let name = def.name();
         spec["schema"]["properties"][name] = reference(name);
-        spec["schema"]["$defs"][name] = def;
+        spec["schema"]["$defs"][name] = def.schema();
         spec["components"][name] = json!({
-            "signature": component.signature(), "description": component.description(),
+            "signature": def.signature(), "description": def.description(),
         });
     }
     // LibrarySpec §2.3 defines this shared legacy schema. Execution still requires
-    // a real ActionPlan; this is not permission to run action-shaped object literals.
+    // a real action plan; this is not permission to run action-shaped object literals.
     spec["schema"]["$defs"]["ActionExpression"] = json!({"anyOf": [
         {"type": "object", "properties": {"type": {"const": "open_url"}, "url": {"type": "string"}}, "required": ["type", "url"]},
         {"type": "object", "properties": {"type": {"const": "continue_conversation"}, "context": {"type": "string"}}, "required": ["type"]},

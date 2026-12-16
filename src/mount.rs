@@ -1,7 +1,11 @@
-use crate::{Issue, catalog::Kind, json_value, validation};
+use crate::{Issue, catalog::Kind};
 use indexmap::IndexMap;
-use openui::{ActionStep, Element, RunKind, Value};
-use serde_json::{Map, Value as Json};
+use openui_lang::{
+    Element, Map, Plan, Step, Value,
+    rules::{self, Rule},
+    runtime::Runtime,
+};
+use serde_json::{Map as JsonMap, Value as Json};
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
@@ -23,23 +27,75 @@ impl Key {
     }
 }
 
+/// Typed reads of evaluated values.
+pub(crate) trait Read {
+    fn list(&self) -> Option<&[Value]>;
+    fn map(&self) -> Option<&Map>;
+    fn element(&self) -> Option<&Element>;
+    fn num(&self) -> Option<f64>;
+    fn bool(&self) -> Option<bool>;
+}
+impl Read for Value {
+    fn list(&self) -> Option<&[Value]> {
+        match self {
+            Value::List(items) => Some(items),
+            _ => None,
+        }
+    }
+    fn map(&self) -> Option<&Map> {
+        match self {
+            Value::Map(map) => Some(map),
+            _ => None,
+        }
+    }
+    fn element(&self) -> Option<&Element> {
+        match self {
+            Value::Element(e) => Some(e),
+            _ => None,
+        }
+    }
+    fn num(&self) -> Option<f64> {
+        match self {
+            Value::Num(n) => Some(*n),
+            _ => None,
+        }
+    }
+    fn bool(&self) -> Option<bool> {
+        match self {
+            Value::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) fn string<'a>(e: &'a Element, name: &str) -> &'a str {
-    e.prop(name)
-        .or_else(|| Kind::from_name(e.component())?.default_value(name))
+    e.props
+        .get(name)
+        .or_else(|| Kind::from_name(&e.name)?.default_value(name))
         .and_then(Value::as_str)
         .unwrap_or_default()
 }
 
+/// The `$variable` a bindable prop is bound to.
+pub(crate) fn binding<'a>(e: &'a Element, name: &str) -> Option<&'a str> {
+    match e.props.get(name) {
+        Some(Value::Bind(target)) => Some(target),
+        _ => None,
+    }
+}
+
 pub(crate) fn items<'a>(e: &'a Element, slot: &str) -> impl Iterator<Item = &'a Element> {
-    e.prop(slot)
+    e.props
+        .get(slot)
         .into_iter()
-        .flat_map(|v| v.as_array().unwrap_or(std::slice::from_ref(v)))
-        .filter_map(Value::as_element)
+        .flat_map(|v| v.list().unwrap_or(std::slice::from_ref(v)))
+        .filter_map(Read::element)
 }
 
 fn identity(e: &Element) -> Option<&str> {
-    e.statement()
-        .or_else(|| match Kind::from_name(e.component())? {
+    e.statement
+        .as_deref()
+        .or_else(|| match Kind::from_name(&e.name)? {
             Kind::Input
             | Kind::TextArea
             | Kind::Select
@@ -47,7 +103,7 @@ fn identity(e: &Element) -> Option<&str> {
             | Kind::RadioGroup
             | Kind::SwitchGroup
             | Kind::Form => Some(string(e, "name")),
-            Kind::FormControl => Some(string(e.prop("input")?.as_element()?, "name")),
+            Kind::FormControl => Some(string(e.props.get("input")?.element()?, "name")),
             Kind::TabItem | Kind::AccordionItem => Some(string(e, "value")),
             _ => None,
         })
@@ -64,14 +120,14 @@ pub(crate) struct Node<'a> {
 impl<'a> Node<'a> {
     pub fn root(parent: Key, e: &'a Element) -> Self {
         Self {
-            key: parent.child((e.component(), identity(e))),
+            key: parent.child((e.name.as_str(), identity(e))),
             e,
         }
     }
     pub fn children(self, slot: &'static str) -> impl Iterator<Item = Self> {
         let mut counts = HashMap::new();
         items(self.e, slot).map(move |e| {
-            let id = (e.component(), identity(e));
+            let id = (e.name.as_str(), identity(e));
             let count = counts.entry(id).or_insert(0usize);
             let ordinal = *count;
             *count += 1;
@@ -135,7 +191,7 @@ pub(crate) struct Field {
     pub binding: Option<String>,
     /// A string, or an object of booleans for toggle groups.
     pub value: Json,
-    pub rules: Json,
+    pub rules: Vec<Rule>,
     pub error: Option<String>,
     pub control: Control,
     /// Select and radio values, or toggle item names.
@@ -148,22 +204,9 @@ impl Field {
     pub fn checked(&self, item: &str) -> bool {
         self.value.get(item).and_then(Json::as_bool) == Some(true)
     }
+    /// Spec §5.4. An all-unchecked group fails `required`.
     pub fn validate(&mut self) {
-        // An unchecked group counts as empty for `required`.
-        let value = if self.control.toggles() {
-            Json::Object(
-                self.value
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .filter(|(_, v)| v.as_bool() == Some(true))
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect(),
-            )
-        } else {
-            self.value.clone()
-        };
-        self.error = validation::validate(&value, &self.rules);
+        self.error = rules::check(&Value::from_json(&self.value), &self.rules);
     }
     /// The native widget to focus when this field is invalid.
     pub fn focus(&self, key: Key) -> Option<String> {
@@ -178,7 +221,8 @@ impl Field {
 pub(crate) struct Button {
     pub scope: Option<String>,
     pub validates: bool,
-    pub steps: Option<Vec<ActionStep>>,
+    pub label: String,
+    pub plan: Option<Plan>,
 }
 #[derive(Default)]
 pub(crate) struct Mount {
@@ -193,27 +237,24 @@ pub(crate) struct Mount {
     count: usize,
 }
 
+/// What a mount reads besides the tree: the previous mount, the page's state
+/// and form fields, and the library's slot rules.
+#[derive(Clone, Copy)]
+pub(crate) struct Context<'a> {
+    pub previous: &'a Mount,
+    pub runtime: &'a Runtime,
+    pub library: &'a crate::Library,
+}
+
 impl Mount {
-    pub fn build(
-        root: Option<Node<'_>>,
-        previous: &Mount,
-        edits: &HashMap<Address, Json>,
-        library: Option<&crate::Library>,
-    ) -> Self {
+    pub fn build(root: Option<Node<'_>>, cx: Context<'_>) -> Self {
         let mut mounted = Self::default();
         if let Some(node) = root {
-            mounted.visit(node, None, previous, edits, library);
+            mounted.visit(node, None, cx);
         }
         mounted
     }
-    fn visit(
-        &mut self,
-        node: Node,
-        scope: Option<&str>,
-        previous: &Mount,
-        edits: &HashMap<Address, Json>,
-        library: Option<&crate::Library>,
-    ) {
+    fn visit(&mut self, node: Node, scope: Option<&str>, cx: Context<'_>) {
         let Node { key, e } = node;
         if self.count == LIMIT {
             self.hidden.insert(key);
@@ -222,15 +263,15 @@ impl Mount {
                     "limit-exceeded",
                     "Too many components; the rest are not displayed",
                 );
-                issue.component = Some(e.component().into());
+                issue.component = Some(e.name.clone());
                 self.issues.push(issue);
             }
             return;
         }
         self.count += 1;
-        let kind = Kind::from_name(e.component());
-        if let Some(name) = e.statement() {
-            self.statements.entry(name.into()).or_insert(key);
+        let kind = Kind::from_name(&e.name);
+        if let Some(name) = &e.statement {
+            self.statements.entry(name.clone()).or_insert(key);
         }
         let mut scope = scope;
         let slots: &[&str] = match kind {
@@ -242,48 +283,38 @@ impl Mount {
             Some(Kind::FormControl) => &["input"],
             Some(Kind::Buttons) => &["buttons"],
             Some(Kind::Button) => {
-                let steps = e
-                    .prop("action")
-                    .or_else(|| e.prop("share"))
-                    .and_then(Value::as_action)
-                    .map(|plan| plan.steps().to_vec());
+                let plan = plan(e, "action").or_else(|| plan(e, "share"));
                 // Upstream react-ui: inside a form, a primary button validates
                 // before an action that leaves the page or changes data.
                 let validates = scope.is_some()
                     && string(e, "variant") == "primary"
-                    && steps.as_deref().is_none_or(|steps| {
-                        steps.iter().any(|s| {
+                    && plan.as_ref().is_none_or(|plan| {
+                        plan.steps.iter().any(|s| {
                             matches!(
                                 s,
-                                ActionStep::ToAssistant { .. }
-                                    | ActionStep::Custom { .. }
-                                    | ActionStep::Run {
-                                        kind: RunKind::Mutation,
-                                        ..
-                                    }
+                                Step::ToAssistant { .. }
+                                    | Step::Custom { .. }
+                                    | Step::Run { mutation: true, .. }
                             )
                         })
                     });
-                self.press(key, scope, validates, steps);
+                self.press(key, scope, validates, string(e, "label"), plan);
                 &[]
             }
             Some(Kind::ListItem) => {
-                let steps = e
-                    .prop("action")
-                    .and_then(Value::as_action)
-                    .map(|plan| plan.steps().to_vec());
-                if steps.is_some() {
-                    self.press(key, None, false, steps);
+                if let Some(plan) = plan(e, "action") {
+                    self.press(key, None, false, string(e, "title"), Some(plan));
                 }
                 &[]
             }
             Some(Kind::FollowUpItem) => {
-                let message = string(e, "text").to_owned();
-                let say = ActionStep::ToAssistant {
-                    message,
+                let message = string(e, "text");
+                let say = Step::ToAssistant {
+                    message: message.to_owned(),
                     context: None,
                 };
-                self.press(key, None, false, Some(vec![say]));
+                let plan = Plan { steps: vec![say] };
+                self.press(key, None, false, message, Some(plan));
                 &[]
             }
             Some(
@@ -295,18 +326,19 @@ impl Mount {
                 | Kind::SwitchGroup),
             ) => {
                 let control = Control::of(k).expect("a form control kind");
-                let field = field(e, control, scope, edits);
-                self.mount_field(key, field, previous);
+                let field = field(e, control, scope, cx.runtime);
+                self.mount_field(key, field, cx.previous);
                 &["items"]
             }
             Some(Kind::Tabs | Kind::Accordion) => {
                 let values = || {
                     items(e, "items")
-                        .filter(|t| matches!(t.component(), "TabItem" | "AccordionItem"))
+                        .filter(|t| matches!(t.name.as_str(), "TabItem" | "AccordionItem"))
                         .map(|t| string(t, "value"))
                 };
                 let closable = kind == Some(Kind::Accordion);
-                if let Some(value) = previous
+                if let Some(value) = cx
+                    .previous
                     .choices
                     .get(&key)
                     .filter(|s| (closable && s.is_empty()) || values().any(|v| v == s.as_str()))
@@ -346,8 +378,7 @@ impl Mount {
         };
         for &slot in slots {
             for child in node.children(slot) {
-                if library.is_some_and(|lib| !lib.accepts(e.component(), slot, child.e.component()))
-                {
+                if !cx.library.accepts(&e.name, slot, &child.e.name) {
                     self.reject(child, "Component not allowed in this slot");
                     continue;
                 }
@@ -360,7 +391,7 @@ impl Mount {
                 {
                     continue;
                 }
-                self.visit(child, scope, previous, edits, library);
+                self.visit(child, scope, cx);
             }
         }
     }
@@ -369,14 +400,16 @@ impl Mount {
         key: Key,
         scope: Option<&str>,
         validates: bool,
-        steps: Option<Vec<ActionStep>>,
+        label: &str,
+        plan: Option<Plan>,
     ) {
         self.buttons.insert(
             key,
             Button {
                 scope: scope.map(str::to_owned),
                 validates,
-                steps,
+                label: label.to_owned(),
+                plan,
             },
         );
     }
@@ -393,34 +426,32 @@ impl Mount {
     fn reject(&mut self, node: Node, message: &str) {
         self.hidden.insert(node.key);
         let mut issue = Issue::new("type-mismatch", message);
-        issue.statement_id = node.e.statement().map(str::to_owned);
-        issue.component = Some(node.e.component().into());
+        issue.statement_id = node.e.statement.clone();
+        issue.component = Some(node.e.name.clone());
         self.issues.push(issue);
     }
 }
 
+fn plan(e: &Element, prop: &str) -> Option<Plan> {
+    match e.props.get(prop) {
+        Some(Value::Plan(plan)) => Some(plan.clone()),
+        _ => None,
+    }
+}
+
 /// A user edit wins over a literal `value`; a `$binding` always reflects state.
-fn field(
-    e: &Element,
-    control: Control,
-    scope: Option<&str>,
-    edits: &HashMap<Address, Json>,
-) -> Field {
+fn field(e: &Element, control: Control, scope: Option<&str>, runtime: &Runtime) -> Field {
     let address = Address {
         scope: scope.map(str::to_owned),
         name: string(e, "name").into(),
     };
-    let binding = e
-        .props()
-        .iter()
-        .find(|p| p.name() == "value")
-        .and_then(|p| p.binding())
-        .map(str::to_owned);
-    let current = binding
-        .is_none()
-        .then(|| edits.get(&address).cloned())
-        .flatten()
-        .or_else(|| e.prop("value").filter(|v| !v.is_null()).map(json_value));
+    let binding = binding(e, "value").map(str::to_owned);
+    let current = match &binding {
+        Some(name) => runtime.store().get(name).cloned(),
+        None => Some(runtime.field(scope, &address.name))
+            .filter(|v| !v.is_null())
+            .or_else(|| e.props.get("value").filter(|v| !v.is_null()).cloned()),
+    };
     let (item, option) = match control {
         Control::Select => ("SelectItem", "value"),
         Control::Radio => ("RadioItem", "value"),
@@ -428,16 +459,16 @@ fn field(
         Control::Switches => ("SwitchItem", "name"),
         Control::Input | Control::TextArea => ("", ""),
     };
-    let entries = || items(e, "items").filter(move |i| i.component() == item);
+    let entries = || items(e, "items").filter(move |i| i.name == item);
     let options = entries().map(|i| string(i, option).to_owned()).collect();
     let value = if control.toggles() {
-        let mut map = Map::new();
+        let mut map = JsonMap::new();
         for i in entries() {
             let name = string(i, "name");
             let on = current
                 .as_ref()
-                .and_then(|v| v.get(name)?.as_bool())
-                .or_else(|| i.prop("defaultChecked")?.as_bool())
+                .and_then(|v| v.map()?.get(name)?.bool())
+                .or_else(|| i.props.get("defaultChecked")?.bool())
                 .unwrap_or(false);
             map.insert(name.to_owned(), Json::Bool(on));
         }
@@ -445,7 +476,7 @@ fn field(
     } else {
         let text = current
             .as_ref()
-            .and_then(Json::as_str)
+            .and_then(Value::as_str)
             .or_else(|| (control == Control::Radio).then(|| string(e, "defaultValue")))
             .unwrap_or_default();
         Json::String(text.to_owned())
@@ -454,7 +485,7 @@ fn field(
         address,
         binding,
         value,
-        rules: e.prop("rules").map(json_value).unwrap_or_default(),
+        rules: e.props.get("rules").map(rules::parse).unwrap_or_default(),
         error: None,
         control,
         options,
@@ -462,19 +493,21 @@ fn field(
 }
 
 fn finite(v: &Value) -> Option<f64> {
-    v.as_f64().filter(|f| f.abs() <= 1e30)
+    v.num().filter(|f| f.abs() <= 1e30)
 }
 
 fn series_fit(e: &Element) -> bool {
     let n = e
-        .prop("labels")
-        .and_then(Value::as_array)
+        .props
+        .get("labels")
+        .and_then(Read::list)
         .map_or(0, <[Value]>::len);
     n <= 512
         && items(e, "series").all(|series| {
             series
-                .prop("values")
-                .and_then(Value::as_array)
+                .props
+                .get("values")
+                .and_then(Read::list)
                 .is_some_and(|a| {
                     a.len() == n && a.iter().all(|v| v.is_null() || finite(v).is_some())
                 })
@@ -482,10 +515,11 @@ fn series_fit(e: &Element) -> bool {
 }
 
 fn slices_fit(e: &Element) -> bool {
-    let len = |name| e.prop(name).and_then(Value::as_array).map(<[Value]>::len);
+    let len = |name| e.props.get(name).and_then(Read::list).map(<[Value]>::len);
     let values = e
-        .prop("values")
-        .and_then(Value::as_array)
+        .props
+        .get("values")
+        .and_then(Read::list)
         .unwrap_or_default();
     len("labels").is_some_and(|n| n <= 512)
         && len("labels") == len("values")

@@ -9,7 +9,6 @@ pnpm install
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --lib --test library --test renderer --test conformance
-cargo test --locked -p openui    # the vendored OpenUI Lang runtime
 cargo test --locked --doc
 pnpm prompt:test
 ```

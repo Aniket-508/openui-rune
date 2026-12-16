@@ -15,7 +15,7 @@
   <a href="https://github.com/Aniket-508/openui-rune/releases/latest"><img src="https://img.shields.io/github/v/release/Aniket-508/openui-rune?color=ef5025&label=release" alt="Latest release"></a>
   <a href="#spec-coverage"><img src="https://img.shields.io/badge/OpenUI_Lang_1.0-59%2F59_fixtures-2ea44f" alt="OpenUI Lang conformance: 59 of 59 fixtures"></a>
   <img src="https://img.shields.io/badge/rust-1.88%2B-18151a?logo=rust" alt="Rust 1.88+">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
 <p align="center">
@@ -98,7 +98,7 @@ Guides: [custom components](https://openui-rune.vercel.app/custom-components) ·
 
 ## Spec coverage
 
-The [conformance harness](tests/conformance.rs) runs the unmodified official fixtures twice: once as a batch parse and once chunk by chunk. It also runs the recorded interaction replays.
+The [conformance harness](tests/conformance.rs) runs every unmodified official fixture through the renderer's own session. Fixtures with recorded chunks also stream chunk by chunk, and the 12 recorded interaction replays click and type through the live page. The language core is [openui-lang](https://crates.io/crates/openui-lang), a port of OpenUI's `@openuidev/lang-core`.
 
 | Area ([language.md](https://github.com/thesysdev/openui/blob/main/spec/language.md)) | Fixtures | Result |
 | --- | :---: | --- |
@@ -172,7 +172,7 @@ OPENUI_FILE=examples/showcase.oui cargo run --locked --example renderer
 
 <br>
 
-`Renderer` uses the [bundled Rust runtime](vendor/openui), a fork of [openui-rs](https://github.com/voxell-tech/openui-rs) extended for conformance, query dependencies and patch merging. Nothing else needs installing.
+`Renderer` runs on [openui-lang](https://crates.io/crates/openui-lang), a Rust port of OpenUI's `@openuidev/lang-core` that parses, evaluates and runs the program: state, forms, queries, mutations, actions and edit merging. This crate mounts its pages as native Rune views, owns the widget state and connects effects to the host. It is re-exported as `openui_rune::openui_lang` for advanced use. Nothing else needs installing.
 
 For custom Kit themes or shared overlays, pass `session()` and `session_mut()` to the low-level `render` function.
 
@@ -204,4 +204,4 @@ cargo run --locked --example chat -- \
 
 ## License
 
-[Apache License 2.0](LICENSE). The [bundled runtime](vendor/openui) keeps its upstream MIT or Apache-2.0 license, and the [conformance fixtures](tests/fixtures/LICENSE) are © OpenUI contributors under MIT.
+[MIT](LICENSE). The [conformance fixtures](tests/fixtures/LICENSE) are © OpenUI contributors under MIT.

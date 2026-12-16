@@ -1,24 +1,31 @@
 use crate::{
-    history, json_value,
-    mount::{Address, Key, Mount, Node},
-    runtime_value,
+    history,
+    mount::{Context, Key, Mount, Node},
     tools::Tools,
     view::Widgets,
 };
-use openui::{Document, Evaluation, Inputs, Library, Limits, StreamParser, Value};
+use indexmap::IndexMap;
+use openui_lang::{
+    Element, Map, Problem, Stream, Value,
+    parse::Parsed,
+    problem::Source,
+    runtime::{Effect, Event, Runtime},
+};
 use serde::Serialize;
 use serde_json::{Value as Json, json};
 use std::{
-    collections::HashMap,
+    collections::VecDeque,
     sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
 };
+use url::Url;
 
 #[path = "interactions.rs"]
 mod interactions;
-use interactions::Plan;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 const MAX_SOURCE: usize = 1024 * 1024;
+const MAX_EVENTS: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamId(u64);
@@ -76,42 +83,48 @@ impl Issue {
         }
     }
 }
-impl From<&openui::Diagnostic> for Issue {
-    fn from(d: &openui::Diagnostic) -> Self {
+impl From<&Problem> for Issue {
+    fn from(p: &Problem) -> Self {
         Self {
-            source: d.source.as_str(),
-            code: d.code.as_str(),
-            statement_id: d.statement.clone(),
-            component: d.component.clone(),
-            path: d.path.clone(),
-            message: d.message.clone(),
-            hint: d.hint.clone(),
-            severity: (d.severity == openui::Severity::Warning).then_some("warning"),
-            tool_name: None,
+            source: match p.source {
+                Source::Parser => "parser",
+                Source::Runtime => "runtime",
+                Source::Query => "query",
+                Source::Mutation => "mutation",
+            },
+            code: p.code,
+            statement_id: p.statement_id.clone(),
+            component: p.component.clone(),
+            path: p.path.clone(),
+            message: p.message.clone(),
+            hint: p.hint.clone(),
+            severity: p.warning.then_some("warning"),
+            tool_name: p.tool_name.clone(),
         }
     }
 }
 
 /// Owned by the app, one per independently mounted response.
 pub struct RenderSession {
-    library: Library,
-    pub(crate) views: Option<crate::Library>,
+    pub(crate) views: crate::Library,
     generation: StreamId,
     parent: Key,
     revision: u64,
     phase: Phase,
-    parser: Option<StreamParser>,
-    source: String,
-    doc: Document,
-    inputs: Inputs,
-    evaluation: Evaluation,
+    /// The decoded program, parsed as it arrives.
+    stream: Stream,
+    runtime: Runtime,
+    tree: Option<Element>,
+    /// Problems evaluating `tree`.
+    problems: Vec<Problem>,
     pub(crate) mount: Mount,
     pub(crate) widgets: Widgets,
-    edits: HashMap<Address, Json>,
     /// Streamed text before decoding stored-message markers (spec §1.2).
     raw: String,
     tools: Tools,
-    waiting: HashMap<u64, Plan>,
+    /// The host's first and latest `tick`. The session never reads the
+    /// clock itself, because `Instant::now` panics on `wasm32-unknown-unknown`.
+    clock: Option<(Instant, Instant)>,
     events: Vec<HostEvent>,
     issues: Vec<Issue>,
     changed: bool,
@@ -126,29 +139,22 @@ impl Default for RenderSession {
 impl RenderSession {
     /// A session parsing with `library`. Share one library across sessions by cloning it.
     pub fn new(views: crate::Library) -> Self {
-        let library = views.parser().clone();
-        let doc = openui::parse(&library, "");
-        let inputs = Inputs::new();
-        let evaluation = doc.evaluate(&inputs);
         let generation = fresh();
         Self {
-            library,
-            views: Some(views),
+            runtime: Runtime::new(views.parser().clone()),
+            views,
             generation,
             parent: Key(generation.0),
             revision: 0,
             phase: Phase::Empty,
-            parser: None,
-            source: String::new(),
-            doc,
-            inputs,
-            evaluation,
+            stream: Stream::new(),
+            tree: None,
+            problems: vec![],
             mount: Mount::default(),
             widgets: Widgets::default(),
-            edits: HashMap::new(),
             raw: String::new(),
             tools: Tools::default(),
-            waiting: HashMap::new(),
+            clock: None,
             events: vec![],
             issues: vec![],
             changed: false,
@@ -161,27 +167,17 @@ impl RenderSession {
     pub fn phase(&self) -> Phase {
         self.phase
     }
-    pub fn document(&self) -> &Document {
-        &self.doc
+    /// The running page: its parsed program, state store, queries and mutations.
+    pub fn runtime(&self) -> &Runtime {
+        &self.runtime
     }
-    pub fn inputs(&self) -> &Inputs {
-        &self.inputs
-    }
-    pub fn evaluation(&self) -> &Evaluation {
-        &self.evaluation
-    }
+    /// The decoded program text so far.
     pub fn source(&self) -> &str {
-        self.parser
-            .as_ref()
-            .map_or(&self.source, StreamParser::text)
+        self.stream.text()
     }
+    /// A `$variable`, or a page-level form field as `{value, componentType}`.
     pub fn state(&self, name: &str) -> Option<&Value> {
-        self.inputs.state(name).or_else(|| {
-            self.doc
-                .state_defaults()
-                .find(|(n, _)| *n == name)
-                .map(|(_, v)| v)
-        })
+        self.runtime.store().get(name)
     }
     pub fn diagnostics(&self) -> &[Issue] {
         &self.issues
@@ -203,8 +199,26 @@ impl RenderSession {
                 .unwrap_or_else(|| key.id()),
         )
     }
+    /// OpenUI Lang §9.2 source of the current render, not of the original text:
+    /// named components keep their statements, bindings stay `$variables`, and
+    /// the current `$variable` values follow. `None` while nothing renders.
+    pub fn rendered(&self) -> Option<String> {
+        let state: Map = self
+            .runtime
+            .store()
+            .snapshot()
+            .into_iter()
+            .filter(|(name, _)| name.starts_with('$'))
+            .collect();
+        let tree = self.tree.as_ref()?;
+        Some(openui_lang::serialize::program(
+            tree,
+            &state,
+            self.views.parser(),
+        ))
+    }
     pub(crate) fn root(&self) -> Option<Node<'_>> {
-        Some(Node::root(self.parent, self.evaluation.root()?))
+        Some(Node::root(self.parent, self.tree.as_ref()?))
     }
     pub(crate) fn active(&self) -> bool {
         matches!(self.phase, Phase::Streaming | Phase::Finished)
@@ -215,22 +229,27 @@ impl RenderSession {
 
     fn detach(&mut self) {
         self.generation = fresh();
-        self.waiting.clear();
         self.tools.reset();
-        self.inputs.clear_tool_results();
         self.widgets.open = None;
         self.events.clear();
         self.action_issue = None;
     }
+    /// A fresh runtime: no tool results or suspended plans. `keep` carries
+    /// over what the user changed.
+    fn reset_runtime(&mut self, keep: bool) {
+        let mut runtime = Runtime::new(self.views.parser().clone());
+        if keep {
+            runtime.restore(&self.runtime.store().changed(), IndexMap::new());
+        }
+        self.runtime = runtime;
+    }
     fn start(&mut self, keep: bool) {
         self.detach();
-        self.parser = None;
-        self.source.clear();
+        self.reset_runtime(keep);
+        self.stream = Stream::new();
         self.raw.clear();
         if !keep {
             self.parent = Key(self.generation.0);
-            self.inputs = Inputs::new();
-            self.edits.clear();
             self.mount = Mount::default();
             self.widgets = Widgets::default();
         }
@@ -240,9 +259,8 @@ impl RenderSession {
         self.start(false);
         self.publish(vec![]);
         self.phase = Phase::Streaming;
-        let mut parser = StreamParser::with_limits(&self.library, Limits::default());
-        self.doc = parser.push("");
-        self.parser = Some(parser);
+        let parsed = self.stream.push("", false, self.views.parser());
+        self.set_program(parsed);
         self.refresh();
         self.generation
     }
@@ -269,32 +287,26 @@ impl RenderSession {
         if self.generation != id || self.phase != Phase::Streaming {
             return false;
         }
-        self.advance(true);
-        self.doc = self.parser.as_mut().unwrap().finish();
         self.phase = Phase::Finished;
+        self.advance(true);
         self.refresh();
         self.active()
     }
     /// Bring the parser up to the decoded program. A regenerated `content`
     /// section restarts parsing in place, keeping user state.
     fn advance(&mut self, end: bool) -> bool {
-        let program = if end {
-            history::decode(&self.raw).program
-        } else {
-            history::decode_partial(&self.raw).program
-        };
-        let parser = self.parser.as_mut().unwrap();
-        let delta = match program.strip_prefix(parser.text()) {
-            Some(delta) => delta,
-            None => {
-                *parser = StreamParser::with_limits(&self.library, Limits::default());
-                &program
+        let parsed = {
+            let decoded = if end {
+                history::decode(&self.raw)
+            } else {
+                history::decode_partial(&self.raw)
+            };
+            if !end && decoded.program == self.stream.text() {
+                return false;
             }
+            self.stream.set(&decoded.program, end, self.views.parser())
         };
-        if delta.is_empty() {
-            return false;
-        }
-        self.doc = parser.push(delta);
+        self.set_program(parsed);
         true
     }
     #[must_use]
@@ -331,12 +343,12 @@ impl RenderSession {
             return self.overflow();
         }
         self.start(keep);
-        self.source.push_str(source);
         self.phase = Phase::Finished;
-        self.doc = openui::parse(&self.library, source);
         if let Some(ctx) = context {
             self.restore(ctx);
         }
+        let parsed = self.stream.set(source, true, self.views.parser());
+        self.set_program(parsed);
         self.refresh();
         self.active()
     }
@@ -352,20 +364,14 @@ impl RenderSession {
         let next = history::merge(self.source(), patch);
         self.update(&next)
     }
+    /// The program in stored-message form, with what the user changed
+    /// (`$variables` and form fields) as its context.
     pub fn stored_message(&self) -> String {
-        let mut state = self.snapshot(None);
-        for field in self.mount.fields.values() {
-            if let Some(scope) = &field.address.scope
-                && state.get(scope).is_none()
-            {
-                state[scope] = self.snapshot(Some(scope))[scope].take();
-            }
-        }
-        let id = self.views.as_ref().map(crate::Library::identity);
+        let state = Value::Map(self.runtime.store().changed()).to_json();
         history::encode(
             self.source(),
-            id.as_deref(),
-            Some(&json!({"formState":state})),
+            Some(&self.views.identity()),
+            Some(&json!({ "formState": state })),
             self.phase == Phase::Finished,
         )
     }
@@ -376,15 +382,16 @@ impl RenderSession {
             return self.overflow();
         }
         let msg = history::decode(text);
-        if msg.library.as_deref().is_some_and(|id| {
-            self.views
-                .as_ref()
-                .is_none_or(|lib| id != lib.id() && id != lib.identity())
-        }) || msg.library_version.as_deref().is_some_and(|version| {
-            self.views
-                .as_ref()
-                .is_none_or(|lib| version != lib.version())
-        }) {
+        let lib = &self.views;
+        if msg
+            .library
+            .as_deref()
+            .is_some_and(|id| id != lib.id() && id != lib.identity())
+            || msg
+                .library_version
+                .as_deref()
+                .is_some_and(|version| version != lib.version())
+        {
             self.detach();
             self.phase = Phase::Cancelled;
             self.publish(vec![Issue::new(
@@ -402,49 +409,101 @@ impl RenderSession {
         }
         self.load(&msg.program, false, msg.context.as_ref())
     }
+    /// Stored `formState`: `$variables`, page-level fields and forms, as the
+    /// runtime's store holds them.
     fn restore(&mut self, ctx: &Json) {
         let Some(state) = ctx.get("formState").and_then(Json::as_object) else {
             return;
         };
-        // A field is `{value, componentType}` or a bare string; any other
-        // object is a form scope holding fields.
-        let value = |v: &Json| match v {
-            Json::String(_) => Some(v.clone()),
-            Json::Object(o) if o.contains_key("componentType") => o.get("value").cloned(),
-            _ => None,
-        };
-        for (name, v) in state {
-            if name.starts_with('$') {
-                self.inputs.set_state(name, runtime_value(v));
-            } else if let Some(v) = value(v) {
-                let address = Address {
-                    scope: None,
-                    name: name.clone(),
-                };
-                self.edits.insert(address, v);
-            } else if let Some(fields) = v.as_object() {
-                for (field, v) in fields {
-                    if let Some(v) = value(v) {
-                        let address = Address {
-                            scope: Some(name.clone()),
-                            name: field.clone(),
-                        };
-                        self.edits.insert(address, v);
+        let state: Map = state
+            .iter()
+            .map(|(name, v)| (name.clone(), Value::from_json(v)))
+            .collect();
+        self.runtime.restore(&state, IndexMap::new());
+    }
+    /// Hand a new parse to the runtime; queries run once the stream has ended.
+    fn set_program(&mut self, parsed: Parsed) {
+        let effects = self
+            .runtime
+            .set_program(parsed, self.phase == Phase::Streaming);
+        self.run(effects);
+    }
+    /// Carry out the runtime's effects: tool fetches go to the host queue (or
+    /// fail at once when unauthorized), host events to the event queue.
+    fn run(&mut self, effects: Vec<Effect>) {
+        let mut effects = VecDeque::from(effects);
+        while let Some(effect) = effects.pop_front() {
+            match effect {
+                Effect::Fetch {
+                    id,
+                    statement,
+                    tool,
+                    args,
+                    mutation,
+                } => {
+                    if let Err(error) = self.tools.submit(id, statement, tool, &args, mutation) {
+                        let now = self.clock();
+                        effects.extend(self.runtime.deliver(id, Err(error), now));
                     }
                 }
+                Effect::Event(event) => self.emit(event),
+                // The host drives refreshes with `tick`; every caller redraws.
+                Effect::Wake { .. } | Effect::Redraw => {}
             }
         }
     }
-    fn refresh(&mut self) {
-        if self.phase == Phase::Finished {
-            self.tools.sync(&self.doc, &mut self.inputs);
+    fn emit(&mut self, event: Event) {
+        if event.kind == "open_url"
+            && !event
+                .params
+                .get("url")
+                .and_then(Value::as_str)
+                .and_then(|url| Url::parse(url).ok())
+                .is_some_and(|u| {
+                    matches!(u.scheme(), "https" | "http")
+                        && u.has_host()
+                        && u.username().is_empty()
+                        && u.password().is_none()
+                })
+        {
+            self.action_issue = Some(Issue::new(
+                "unsafe-url",
+                "Only HTTP(S) links without credentials are allowed",
+            ));
+            return;
         }
-        let evaluation = self.doc.evaluate(&self.inputs);
-        let root = evaluation.root().map(|e| Node::root(self.parent, e));
-        let next = Mount::build(root, &self.mount, &self.edits, self.views.as_ref());
+        if self.events.len() >= MAX_EVENTS {
+            self.action_issue = Some(Issue::new("limit-exceeded", "Host event queue is full"));
+            return;
+        }
+        self.events.push(HostEvent {
+            kind: event.kind,
+            human_friendly_message: event.message,
+            params: Value::Map(event.params).to_json(),
+            form_name: event.form_name,
+            form_state: event.form_state.to_json(),
+        });
+    }
+    /// Milliseconds on the runtime's clock: from the host's first `tick` to its
+    /// latest, or 0 before any tick.
+    fn clock(&self) -> u64 {
+        self.clock.map_or(0, |(epoch, now)| {
+            now.saturating_duration_since(epoch).as_millis() as u64
+        })
+    }
+    fn refresh(&mut self) {
+        let (tree, problems) = self.runtime.tree();
+        self.tree = tree;
+        self.problems = problems;
+        let cx = Context {
+            previous: &self.mount,
+            runtime: &self.runtime,
+            library: &self.views,
+        };
+        let root = self.tree.as_ref().map(|e| Node::root(self.parent, e));
+        let next = Mount::build(root, cx);
         self.widgets.sync(&next);
         self.mount = next;
-        self.evaluation = evaluation;
         self.revision += 1;
         if self.phase == Phase::Finished {
             self.report();
@@ -452,20 +511,15 @@ impl RenderSession {
     }
     fn report(&mut self) {
         let mut issues: Vec<_> = self
-            .doc
-            .diagnostics()
+            .runtime
+            .parsed()
+            .errors
             .iter()
-            .chain(self.evaluation.diagnostics())
+            .chain(&self.problems)
             .map(Issue::from)
             .collect();
         issues.extend(self.mount.issues.iter().cloned());
-        issues.extend(self.tools.diagnostics().map(|d| Issue {
-            source: d.source,
-            statement_id: Some(d.statement.clone()),
-            hint: d.hint.clone(),
-            tool_name: d.tool_name.clone(),
-            ..Issue::new(d.code, &d.message)
-        }));
+        issues.extend(self.tools.diagnostics().cloned());
         issues.extend(self.action_issue.iter().cloned());
         self.publish(issues);
     }
@@ -487,7 +541,8 @@ impl RenderSession {
     /// Write a `$binding` from a native control that has no field, e.g. a dismissed Callout.
     pub(crate) fn set_binding(&mut self, name: &str, value: Value) {
         if self.active() {
-            self.inputs.set_state(name, value);
+            let effects = self.runtime.write(name, value);
+            self.run(effects);
             self.refresh();
         }
     }

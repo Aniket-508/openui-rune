@@ -39,8 +39,6 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Rust tests
         run: cargo test --locked --lib --test library --test renderer --test conformance
-      - name: Runtime tests
-        run: cargo test --locked -p openui
       - name: Doc tests
         run: cargo test --locked --doc
       - name: API docs

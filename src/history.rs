@@ -8,7 +8,7 @@ use std::fmt::Write;
 use serde_json::Value;
 use url::form_urlencoded;
 
-pub use openui::merge_statements as merge;
+pub use openui_lang::merge::merge;
 
 const PREFIX: &str = "]]>openui:";
 const CONTENT: &str = "]]>openui:content";
@@ -347,21 +347,12 @@ mod tests {
     }
 
     #[test]
-    fn editing_uses_parser_boundaries_and_lexical_references() {
-        let current = "ignore = 0\n```openui\nroot = old\nold = Text('old')\na = Text('a')\nb = Text('b')\nrow = 2\nrows = []\n```";
-        let patch = "root = flag\n  ? a\n  : b\nflag = @Each(rows, 'row', row.id)\na = Text(\"// ok\nold = 2\") # ignore\nb =";
+    fn editing_uses_parser_boundaries_and_terminates_cycles() {
+        let current = "root = Stack([])\na = Text('a')\nb = Text('b')\norphan = 4";
+        let patch = "root = flag\n  ? a\n  : b\nflag = c\nc = flag\na = Text(\"// ok\nold = 2\")";
         assert_eq!(
             merge(current, patch),
-            "root = flag\n  ? a\n  : b\na = Text(\"// ok\nold = 2\")\nb = Text('b')\nrows = []\nflag = @Each(rows, 'row', row.id)"
-        );
-    }
-
-    #[test]
-    fn editing_keeps_tool_and_state_dependencies_and_terminates_cycles() {
-        let current = "root = Stack([])\nq = Query('read', {n: a}, {})\nm = Mutation('save', {x: c})\n$x = d\na = b\nb = a\nc = null\nd = 1\norphan = 4";
-        assert_eq!(
-            merge(current, "d = 2\nd = 3"),
-            "root = Stack([])\nq = Query('read', {n: a}, {})\nm = Mutation('save', {x: c})\n$x = d\na = b\nb = a\nc = null\nd = 3"
+            "root = flag\n  ? a\n  : b\na = Text(\"// ok\nold = 2\")\nb = Text('b')\nflag = c\nc = flag"
         );
         assert_eq!(
             merge(

@@ -10,4 +10,4 @@ repository = "Aniket-508/openui-rune"
 
 [packages]
 # Only the renderer crate is released. The rest are private tooling.
-ignore = ["cargo/openui-rune-playground", "cargo/openui", "npm/*"]
+ignore = ["cargo/openui-rune-playground", "npm/*"]
