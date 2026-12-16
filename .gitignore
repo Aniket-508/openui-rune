@@ -8,3 +8,12 @@ node_modules/
 /playground/target/
 /starter/target/
 /starter/Cargo.lock
+
+# Local, never published
+.DS_Store
+.agents/
+.claude/
+IMPLEMENTATION.md
+skills-lock.json
+/media/premiere/
+/media/demo-night.mp4

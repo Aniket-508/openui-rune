@@ -1,7 +1,7 @@
 import { copyFile, readFile, writeFile } from 'node:fs/promises';
 
 const output = new URL('./public/playground/', import.meta.url);
-const entries = await Promise.all(['insights', 'signup', 'tickets'].map(async name => {
+const entries = await Promise.all(['insights', 'signup', 'tickets', 'showcase'].map(async name => {
   const file = new URL(`../examples/${name}.oui`, import.meta.url);
   return [name, (await readFile(file, 'utf8')).trimEnd()];
 }));

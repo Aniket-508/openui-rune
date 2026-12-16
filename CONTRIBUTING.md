@@ -6,7 +6,11 @@ You need stable Rust (pinned in `rust-toolchain.toml`), Node.js 22.19+ and pnpm.
 
 ```sh
 pnpm install
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --lib --test library --test renderer --test conformance
+cargo test --locked -p openui    # the vendored OpenUI Lang runtime
+cargo test --locked --doc
 pnpm prompt:test
 ```
 
@@ -28,7 +32,7 @@ cargo install wasm-bindgen-cli --version 0.2.130 --locked
 pnpm docs:dev
 ```
 
-`pnpm docs:build` writes the static site to `docs/dist/`. Deploy only that folder.
+`pnpm docs:build` writes the static site to `docs/dist/`. Deploy only that folder (`vercel deploy --cwd docs/dist --prod`). The root `vercel.json` turns off Vercel's Git deployments: their builders have no Rust or WebAssembly toolchain, so a Git build would publish an empty site.
 
 ## Changesets
 

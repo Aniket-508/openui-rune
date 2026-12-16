@@ -33,8 +33,20 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Check release references
         run: pnpm check-version
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Rust tests
         run: cargo test --locked --lib --test library --test renderer --test conformance
+      - name: Runtime tests
+        run: cargo test --locked -p openui
+      - name: Doc tests
+        run: cargo test --locked --doc
+      - name: API docs
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --no-deps
       - name: Prompt tests
         run: pnpm prompt:test
 

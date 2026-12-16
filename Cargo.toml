@@ -10,7 +10,12 @@ version = "0.1.0"
 repository = "https://github.com/Aniket-508/openui-rune"
 documentation = "https://openui-rune.vercel.app/"
 edition = "2024"
-description = "Native Rune renderer for OpenUI Lang"
+rust-version = "1.88"
+description = "Native Rune renderer for OpenUI Lang: streaming generative UI without a webview"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["openui", "generative-ui", "rune", "llm", "streaming"]
+categories = ["gui", "parser-implementations"]
 publish = false
 
 [dependencies]

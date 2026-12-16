@@ -15,13 +15,13 @@ form = Form("signup", actions, [emailField])
 emailField = FormControl("Email", emailInput)
 emailInput = Input("email", "you@example.com", "email", {required: true, email: true})
 actions = Buttons([submitBtn, cancelBtn])
-submitBtn = Button("Submit", @ToAssistant("Sign me up"), "primary", "submit")
-cancelBtn = Button("Cancel", @ToAssistant("Cancel sign up"), "secondary", "button")
+submitBtn = Button("Submit", @ToAssistant("Sign me up"), "primary")
+cancelBtn = Button("Cancel", @ToAssistant("Cancel sign up"), "secondary")
 ```
 
 `Form` takes the button group **before** the field list, even though the controls appear above the buttons. Give each form a unique name and each field a unique name within its form.
 
-A submit button checks the fields in its form and focuses the first invalid one. If any field fails, the action doesn't run. By default the first form button submits; set the fourth argument to `"button"` to bypass validation. In this example **Cancel** still emits an event, even for invalid or incomplete data.
+A primary button inside a form checks the form's fields first and focuses the first invalid one, as the official React renderer does. If any field fails, the action doesn't run. Secondary and tertiary buttons skip validation, so in this example **Cancel** still emits an event, even for invalid or incomplete data. The fourth argument, `"normal"` or `"destructive"`, only changes the button's look.
 
 ### Available rules
 

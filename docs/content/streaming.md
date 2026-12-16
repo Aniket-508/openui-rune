@@ -31,9 +31,9 @@ If an older producer might still send data, retain the token from `let id = ui.b
 Write `root` first and refer to the content by name. Rune can display `title` before the statement for `detail` is available. Chunks don't need to end on statement boundaries.
 
 ```rust
-use openui_rune::{Phase, RenderSession};
+use openui_rune::{Library, Phase, RenderSession};
 
-let mut reply = RenderSession::new();
+let mut reply = RenderSession::new(Library::default());
 let id = reply.begin();
 assert!(reply.push(id, "root = Stack([title, detail])\n"));
 assert!(reply.push(id, "title = TextContent(\"Weekly orders\")\n"));
