@@ -18,7 +18,7 @@ struct Example {
     binding: Option<&'static str>,
 }
 
-const EXAMPLES: [Example; 3] = [
+const EXAMPLES: [Example; 4] = [
     Example {
         name: "Orders",
         prompt: "Show me this week's orders by region.",
@@ -36,6 +36,12 @@ const EXAMPLES: [Example; 3] = [
         prompt: "Help me price tickets for demo night.",
         program: include_str!("tickets.oui"),
         binding: Some("$guests"),
+    },
+    Example {
+        name: "Launch",
+        prompt: "Give me the launch brief for Friday.",
+        program: include_str!("showcase.oui"),
+        binding: None,
     },
 ];
 
@@ -83,6 +89,7 @@ impl Chat {
             ["order", "sales", "region"],
             ["sign", "form", "waitlist"],
             ["ticket", "pass", "guest"],
+            ["launch", "brief", "release"],
         ]
         .iter()
         .position(|words| words.iter().any(|word| lower.contains(word))) else {
@@ -200,9 +207,9 @@ fn header(s: &Chat) -> El {
 fn composer(s: &Chat) -> El {
     let editor = text_input(&s.draft, TextStyle::new(15., 450.))
         .key("composer")
-        .label("Ask about orders, sign up or tickets")
+        .label("Ask about orders, sign up, tickets or the launch")
         .placeholder(
-            "Ask about orders, sign up or tickets...",
+            "Ask about orders, sign up, tickets or the launch...",
             Color::srgb(MUTED),
         )
         .color(Color::srgb(INK))
@@ -244,7 +251,7 @@ fn composer(s: &Chat) -> El {
         .child(
             label(
                 if s.hint {
-                    "Try one of the three local topics: orders, sign up or tickets."
+                    "Try one of the four local topics: orders, sign up, tickets or the launch."
                 } else {
                     "Local demo   /   Each prompt replays a sample response."
                 },
@@ -451,6 +458,7 @@ fn main() {
         scenes: &[
             ("signup", |s: &mut Chat| s.open(1)),
             ("tickets", |s| s.open(2)),
+            ("launch", |s| s.open(3)),
         ],
         poll: Some(Chat::poll),
         ..AppSpec::new("OpenUI / Rune", (1200., 800.), Chat::new, view)
