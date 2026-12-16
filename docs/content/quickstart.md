@@ -10,7 +10,7 @@ sidebar:
 This release targets [Rune revision 700d8b3](https://github.com/anomalyco/rune/tree/700d8b338ddfba20996ddef1f444b7e78ae9342c). If your app already uses this revision and the five patches below, run:
 
 ```sh
-cargo add openui-rune --git https://github.com/Aniket-508/openui-rune --tag v0.3.0
+cargo add openui-rune --git https://github.com/Aniket-508/openui-rune --tag v0.4.0
 ```
 
 Use [Renderer::embed](/embedding) in your existing view. If you're on a different Rune revision, align the Git URL and revision across the workspace first. Two Rune revisions produce different Rust types, even when both are named `El`.
@@ -33,7 +33,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-openui-rune = { git = "https://github.com/Aniket-508/openui-rune", tag = "v0.3.0" }
+openui-rune = { git = "https://github.com/Aniket-508/openui-rune", tag = "v0.4.0" }
 
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune", rev = "700d8b338ddfba20996ddef1f444b7e78ae9342c" }
@@ -62,7 +62,7 @@ fn main() {
 }
 ```
 
-Run `cargo run`. Press **Add guest**: the count changes from 0 to 1 without a network request. The [independent starter](https://github.com/Aniket-508/openui-rune/tree/v0.3.0/starter) goes further with a [custom view](/custom-components) and a host event.
+Run `cargo run`. Press **Add guest**: the count changes from 0 to 1 without a network request. The [independent starter](https://github.com/Aniket-508/openui-rune/tree/v0.4.0/starter) goes further with a [custom view](/custom-components) and a host event.
 
 ## In your browser
 

@@ -44,7 +44,7 @@ It works like `@openuidev/react-lang`, but for Rust desktop and WebAssembly apps
 ## Quick start
 
 ```sh
-cargo add openui-rune --git https://github.com/Aniket-508/openui-rune --tag v0.3.0
+cargo add openui-rune --git https://github.com/Aniket-508/openui-rune --tag v0.4.0
 ```
 
 ```rust
