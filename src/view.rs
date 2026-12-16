@@ -284,8 +284,11 @@ impl<
                 let Some(index) = values.iter().position(|v| v == selected) else {
                     return col();
                 };
+                // Model-written labels vary in length: size segments to the widest label
+                // and scroll when they overflow, instead of truncating into a fixed width.
                 let picker = SegmentedControl::new(&labels, Some(index))
                     .as_tabs()
+                    .fit()
                     .scrolls(true)
                     .on_pick(move |state: &mut S, i, _| {
                         let s = write(state);
@@ -502,10 +505,9 @@ impl<
                     .build(k, self.layer)
             }
             Control::Radio => {
-                let mut group = RadioGroup::new()
-                    .label(label)
-                    .invalid(invalid)
-                    .disabled(!s.active());
+                // Kit draws RadioGroup::label as visible text; FormControl already shows it,
+                // so name the group for assistive tech only, like the checkbox groups.
+                let mut group = RadioGroup::new().invalid(invalid).disabled(!s.active());
                 for item in items(e, "items").filter(|i| i.component() == "RadioItem") {
                     let value = string(item, "value").to_owned();
                     let mut radio = RadioItem::new(string(item, "label"), field.text() == value);
@@ -516,7 +518,7 @@ impl<
                         write(state).edit_at(key, &value);
                     }));
                 }
-                group.build(k).w_full()
+                group.build(k).w_full().label(label)
             }
             Control::CheckBoxes | Control::Switches => {
                 let checks = control == Control::CheckBoxes;
