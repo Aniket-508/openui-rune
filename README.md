@@ -19,7 +19,7 @@
 Requires Rust 1.88 or later. Already using Rune at revision `700d8b3` with its workspace patches? Add the renderer:
 
 ```sh
-cargo add openui-rune --git https://github.com/Aniket-508/openui-rune --tag v0.1.0
+cargo add openui-rune --git https://github.com/Aniket-508/openui-rune --tag v0.2.0
 ```
 
 **New project?** Copy the [starter manifest](starter/Cargo.toml) or follow the [installation guide](https://openui-rune.vercel.app/quickstart). Rune is pre-release, and Cargo doesn't inherit its five `[patch.crates-io]` entries from dependencies, so your workspace root needs the [same patches and Rune revision](starter/Cargo.toml). Use the re-exported `openui_rune::rune` and `openui_rune::kit` to avoid mismatched types. The crate installs from Git, not crates.io.
