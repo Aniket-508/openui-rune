@@ -97,7 +97,9 @@ impl Document {
                 }
                 pos += 1;
             }
-            if component.len() > 1 || graph[start].queries.contains(&start) {
+            if component.len() > 1
+                || graph[start].queries.contains(&start)
+            {
                 for &i in &component {
                     graph[i].cyclic = true;
                     let mut diagnostic = Diagnostic::new(
@@ -105,8 +107,12 @@ impl Document {
                         Code::QueryCycle,
                         "This query depends on its own result and cannot run",
                     );
-                    diagnostic.statement = Some(graph[i].name.to_string());
-                    diagnostic.hint = Some("Break the cycle in the tool or arguments".into());
+                    diagnostic.statement =
+                        Some(graph[i].name.to_string());
+                    diagnostic.hint = Some(
+                        "Break the cycle in the tool or arguments"
+                            .into(),
+                    );
                     self.diagnostics.push(diagnostic);
                 }
             }
@@ -117,8 +123,12 @@ impl Document {
 impl QueryDependencies {
     fn visit(&mut self, node: &Node, doc: &Document) {
         match node {
-            Node::State(name) | Node::Assign(name, _) => self.states.push(name.clone()),
-            Node::Query(name) => self.queries.push(doc.query_index[name]),
+            Node::State(name) | Node::Assign(name, _) => {
+                self.states.push(name.clone())
+            }
+            Node::Query(name) => {
+                self.queries.push(doc.query_index[name])
+            }
             Node::Array(items) | Node::Builtin(_, items) => {
                 for item in items {
                     self.visit(item, doc);
@@ -134,10 +144,19 @@ impl QueryDependencies {
                     self.visit(prop, doc);
                 }
             }
-            Node::Unary(_, a) | Node::Member(a, _) | Node::OpenUrl(a) | Node::ActionList(a) => {
+            Node::Unary(_, a)
+            | Node::Member(a, _)
+            | Node::OpenUrl(a)
+            | Node::ActionList(a) => {
                 self.visit(a, doc);
             }
-            Node::Binary(_, a, b) | Node::Index(a, b) | Node::Each { array: a, template: b, .. } => {
+            Node::Binary(_, a, b)
+            | Node::Index(a, b)
+            | Node::Each {
+                array: a,
+                template: b,
+                ..
+            } => {
                 self.visit(a, doc);
                 self.visit(b, doc);
             }
@@ -158,8 +177,13 @@ impl QueryDependencies {
                 }
             }
             // A deferred write or action target is not a read.
-            Node::Lit(_) | Node::Mutation(_) | Node::LoopVar(_) | Node::Set(..)
-            | Node::Reset(_) | Node::Run(..) | Node::NoAction => {}
+            Node::Lit(_)
+            | Node::Mutation(_)
+            | Node::LoopVar(_)
+            | Node::Set(..)
+            | Node::Reset(_)
+            | Node::Run(..)
+            | Node::NoAction => {}
         }
     }
 }

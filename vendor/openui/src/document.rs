@@ -192,8 +192,15 @@ impl Document {
     }
 
     /// Current state, including a default when the host has not written it.
-    pub fn state_value<'a>(&'a self, inputs: &'a Inputs, name: &str) -> &'a Value {
-        inputs.state(name).or_else(|| self.state_default(name)).unwrap_or(&Value::Null)
+    pub fn state_value<'a>(
+        &'a self,
+        inputs: &'a Inputs,
+        name: &str,
+    ) -> &'a Value {
+        inputs
+            .state(name)
+            .or_else(|| self.state_default(name))
+            .unwrap_or(&Value::Null)
     }
 
     /// Evaluates only the scheduled queries, sharing one evaluation budget
@@ -333,7 +340,9 @@ impl Inputs {
 
     /// The host's state overrides only, without defaults or tool data.
     pub fn states(&self) -> impl Iterator<Item = (&str, &Value)> {
-        self.state.iter().map(|(name, value)| (name.as_str(), value))
+        self.state
+            .iter()
+            .map(|(name, value)| (name.as_str(), value))
     }
 
     /// Discards a previous program's tool data without clearing user edits.

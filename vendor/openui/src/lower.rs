@@ -365,7 +365,9 @@ pub(crate) fn build<'s>(
         let mut evaluator = Evaluator::for_defaults(&document);
         for (name, node) in &state_nodes {
             evaluator.set_statement(name);
-            defaults.push((name.clone(), evaluator.eval(node)));
+            let value = evaluator.eval(node);
+            evaluator.declare_default(name.clone(), value.clone());
+            defaults.push((name.clone(), value));
         }
         document.diagnostics.extend(evaluator.into_diagnostics());
     }

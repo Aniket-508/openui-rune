@@ -762,10 +762,10 @@ impl LibraryBuilder {
             }
             check_params(name, params)?;
         }
-        if let Some(root) = &self.root {
-            if !matches!(names.get(root), Some(Entry::Component(_))) {
-                return Err(LibraryError::UnknownRoot(root.clone()));
-            }
+        if let Some(root) = &self.root
+            && !matches!(names.get(root), Some(Entry::Component(_)))
+        {
+            return Err(LibraryError::UnknownRoot(root.clone()));
         }
         let inner = Inner {
             root: self.root,

@@ -1,4 +1,4 @@
-//! A renderer-neutral runtime for [OpenUI Lang] 1.0.
+//! A renderer-neutral runtime for [OpenUI Lang] 1.1.
 //!
 //! OpenUI Lang is the compact language a model writes to describe a
 //! user interface. This crate parses it, in one go or as it streams,
@@ -53,14 +53,14 @@
 //! Model output is untrusted. Parsing and evaluation are bounded by
 //! [`Limits`], and every recovery is reported as a [`Diagnostic`].
 //!
-//! [OpenUI Lang]: https://github.com/thesysdev/openui/blob/8d9c4c3b108a7b5352192a6a9d7327bdf7ea19b5/spec/language.md
+//! [OpenUI Lang]: https://github.com/thesysdev/openui/blob/eaac2468cb7248f69bcd2097c017a40ac5280868/spec/language.md
 
 mod builtins;
 mod collate;
- mod diagnostic;
- mod document;
- mod editing;
- mod eval;
+mod diagnostic;
+mod document;
+mod editing;
+mod eval;
 mod js;
 mod lexer;
 mod library;
@@ -74,10 +74,10 @@ mod value;
 pub use diagnostic::{Code, Diagnostic, Severity, Source};
 pub use document::{
     Document, Entry, Evaluation, Inputs, StatementInfo,
-     StatementKind, ToolRequest,
- };
- pub use editing::merge_statements;
- pub use library::{
+    StatementKind, ToolRequest,
+};
+pub use editing::merge_statements;
+pub use library::{
     ActionDef, ComponentDef, FunctionDef, FunctionError, Library,
     LibraryBuilder, LibraryError, Param, Type,
 };

@@ -110,15 +110,37 @@ impl Builtin {
                     budget.number(arg(1))?
                 };
                 let factor = 10f64.powf(decimals);
-                number(
-                    math_round(budget.number(arg(0))? * factor)
-                        / factor,
-                )
+                each_number(arg(0), budget, &|n| {
+                    math_round(n * factor) / factor
+                })
             }
-            Self::Abs => number(budget.number(arg(0))?.abs()),
-            Self::Floor => number(budget.number(arg(0))?.floor()),
-            Self::Ceil => number(budget.number(arg(0))?.ceil()),
+            Self::Abs => each_number(arg(0), budget, &f64::abs),
+            Self::Floor => each_number(arg(0), budget, &f64::floor),
+            Self::Ceil => each_number(arg(0), budget, &f64::ceil),
         }
+    }
+}
+
+/// Applies `f` to a number, or to every element of a list, nested lists
+/// included, keeping the shape (spec 1.1, section 3.4). Elements go
+/// through `toNumber`, so null gives 0.
+fn each_number(
+    value: &Value,
+    budget: &mut Budget,
+    f: &dyn Fn(f64) -> f64,
+) -> Option<Value> {
+    match value {
+        Value::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items.iter() {
+                if !budget.steps(1) {
+                    return None;
+                }
+                out.push(each_number(item, budget, f)?);
+            }
+            Some(Value::array(out))
+        }
+        other => Some(Value::Number(f(budget.number(other)?))),
     }
 }
 

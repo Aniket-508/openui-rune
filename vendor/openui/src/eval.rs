@@ -187,6 +187,10 @@ pub(crate) struct Evaluator<'d> {
     /// Queries whose defaults are being evaluated, to cut cycles.
     queries_running: Vec<Arc<str>>,
     idle_mutation: Value,
+    /// Set while evaluating state defaults (spec 5.1): the defaults
+    /// of states declared earlier. Queries read null and library
+    /// functions and actions give null there.
+    prior_defaults: Option<HashMap<Arc<str>, Value>>,
     diagnostics: Vec<Diagnostic>,
     limit_reported: bool,
     runtime_errors: usize,
@@ -217,16 +221,31 @@ impl<'d> Evaluator<'d> {
                 ("data", Value::Null),
                 ("error", Value::Null),
             ]),
+            prior_defaults: None,
             diagnostics: Vec::new(),
             limit_reported: false,
             runtime_errors: 0,
         }
     }
 
-    /// An evaluator for state defaults, which run before any state
-    /// exists.
+    /// An evaluator for state defaults (spec 5.1). A default reads the
+    /// defaults of states declared before it and the plain statements
+    /// it references. Later states and query results read as null.
     pub(crate) fn for_defaults(document: &'d Document) -> Self {
-        Self::new(document, None)
+        let mut evaluator = Self::new(document, None);
+        evaluator.prior_defaults = Some(HashMap::new());
+        evaluator
+    }
+
+    /// Records an evaluated default so later defaults can read it.
+    pub(crate) fn declare_default(
+        &mut self,
+        name: Arc<str>,
+        value: Value,
+    ) {
+        if let Some(prior) = &mut self.prior_defaults {
+            prior.insert(name, value);
+        }
     }
 
     pub(crate) fn set_scope(&mut self, scope: &[(Arc<str>, Value)]) {
@@ -282,7 +301,23 @@ impl<'d> Evaluator<'d> {
             Node::State(name) | Node::Assign(name, _) => {
                 self.state(name)
             }
+            Node::Query(_) if self.prior_defaults.is_some() => {
+                Value::Null
+            }
             Node::Query(name) => self.query(name),
+            // Library functions and actions run only in the client.
+            Node::Function(..)
+            | Node::CustomAction(..)
+            | Node::ToAssistant(..)
+            | Node::OpenUrl(_)
+            | Node::Set(..)
+            | Node::Reset(_)
+            | Node::Run(..)
+            | Node::ActionList(_)
+                if self.prior_defaults.is_some() =>
+            {
+                Value::Null
+            }
             Node::Mutation(name) => {
                 if !self.budget.scan(name.len()) {
                     return Value::Null;
@@ -503,6 +538,9 @@ impl<'d> Evaluator<'d> {
     fn state(&mut self, name: &str) -> Value {
         if !self.budget.scan(name.len()) {
             return Value::Null;
+        }
+        if let Some(prior) = &self.prior_defaults {
+            return prior.get(name).cloned().unwrap_or(Value::Null);
         }
         if let Some(value) =
             self.inputs.and_then(|inputs| inputs.state.get(name))
@@ -804,10 +842,10 @@ impl<'d> Evaluator<'d> {
         }
         let mut map = checked.filter(|_| !(strict && failed))?;
         for param in params {
-            if let Some(default) = param.default_value() {
-                if !map.contains_key(param.name()) {
-                    map.insert(param.name(), default.clone());
-                }
+            if let Some(default) = param.default_value()
+                && !map.contains_key(param.name())
+            {
+                map.insert(param.name(), default.clone());
             }
         }
         Some(map)
@@ -1013,13 +1051,12 @@ pub(crate) fn check_value(
     if !budget.steps(1) {
         return None;
     }
-    let mismatch = |errors: &mut Vec<String>,
-                    expected: &str,
-                    actual: &str| {
-        errors.push(format!(
-            "field \"{path}\" expects {expected} but got {actual}"
-        ));
-    };
+    let mismatch =
+        |errors: &mut Vec<String>, expected: &str, actual: &str| {
+            errors.push(format!(
+                "field \"{path}\" expects {expected} but got {actual}"
+            ));
+        };
     match &value {
         // Absence is checked by the parent's required fields.
         Value::Null => return Some(value),

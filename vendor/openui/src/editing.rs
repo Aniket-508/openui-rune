@@ -27,23 +27,33 @@ pub fn merge_statements(current: &str, patch: &str) -> String {
         let tokens = lex(source);
         let scan = syntax::scan(&tokens.tokens);
         for raw in scan.completed.into_iter().chain(scan.pending) {
-             let Some(last) = raw.tokens.iter().rfind(|t| t.tok != Tok::Newline) else {
+            let Some(last) =
+                raw.tokens.iter().rfind(|t| t.tok != Tok::Newline)
+            else {
                 // An empty right hand side does not redefine a name.
                 continue;
             };
-             if editing && raw.tokens[0].start == last.start && last.tok == Tok::Null {
+            if editing
+                && raw.tokens[0].start == last.start
+                && last.tok == Tok::Null
+            {
                 if let Some(i) = index.remove(raw.name) {
                     // Leave a hole so deleting many names stays linear.
                     order[i] = None;
                 }
                 continue;
             }
-            let Ok(expr) = syntax::parse_expression(raw.tokens, Limits::DEFAULT.max_depth) else {
+            let Ok(expr) = syntax::parse_expression(
+                raw.tokens,
+                Limits::DEFAULT.max_depth,
+            ) else {
                 continue;
             };
             // The first expression token follows `name =` on its
             // line. Keep spelling, quoting and multiline expressions.
-            let start = source[..raw.tokens[0].start].rfind('\n').map_or(0, |i| i + 1);
+            let start = source[..raw.tokens[0].start]
+                .rfind('\n')
+                .map_or(0, |i| i + 1);
             let definition = Some(Definition {
                 text: source[start..last.end].trim_start(),
                 statement: Statement::new(raw.name, expr),
@@ -69,15 +79,22 @@ pub fn merge_statements(current: &str, patch: &str) -> String {
     merged
 }
 
-fn prune(index: &HashMap<&str, usize>, order: &mut [Option<Definition<'_>>]) {
+fn prune(
+    index: &HashMap<&str, usize>,
+    order: &mut [Option<Definition<'_>>],
+) {
     // Only value statements can be orphans. Tool arguments and
     // defaults can depend on values the displayed tree never reads.
     let mut live = vec![false; order.len()];
     let mut pending = Vec::new();
     for (i, definition) in order.iter().enumerate() {
-        let Some(definition) = definition else { continue };
+        let Some(definition) = definition else {
+            continue;
+        };
         let statement = &definition.statement;
-        if statement.name.as_ref() == "root" || statement.kind != StatementKind::Value {
+        if statement.name.as_ref() == "root"
+            || statement.kind != StatementKind::Value
+        {
             live[i] = true;
             pending.push(i);
         }
@@ -86,13 +103,14 @@ fn prune(index: &HashMap<&str, usize>, order: &mut [Option<Definition<'_>>]) {
     // Only individual expressions (bounded by the parser) recurse.
     let mut scope = Vec::new();
     while let Some(i) = pending.pop() {
-        let statement = &order[i].as_ref().expect("live definition").statement;
+        let statement =
+            &order[i].as_ref().expect("live definition").statement;
         visit_refs(&statement.expr, &mut scope, &mut |name| {
-            if let Some(&j) = index.get(name) {
-                if !live[j] {
-                    live[j] = true;
-                    pending.push(j);
-                }
+            if let Some(&j) = index.get(name)
+                && !live[j]
+            {
+                live[j] = true;
+                pending.push(j);
             }
         });
     }
@@ -103,15 +121,25 @@ fn prune(index: &HashMap<&str, usize>, order: &mut [Option<Definition<'_>>]) {
     }
 }
 
-fn visit_refs<'a>(expr: &'a Expr, scope: &mut Vec<&'a str>, visit: &mut impl FnMut(&str)) {
+fn visit_refs<'a>(
+    expr: &'a Expr,
+    scope: &mut Vec<&'a str>,
+    visit: &mut impl FnMut(&str),
+) {
     match expr {
         Expr::Ref(name) => {
             if !scope.contains(&name.as_ref()) {
                 visit(name);
             }
         }
-        Expr::Call { name, at: true, args } if name.as_ref() == "Each" => {
-            if let [array, Expr::Str(var), template, ..] = args.as_slice() {
+        Expr::Call {
+            name,
+            at: true,
+            args,
+        } if name.as_ref() == "Each" => {
+            if let [array, Expr::Str(var), template, ..] =
+                args.as_slice()
+            {
                 visit_refs(array, scope, visit);
                 scope.push(var);
                 visit_refs(template, scope, visit);
@@ -132,7 +160,9 @@ fn visit_refs<'a>(expr: &'a Expr, scope: &mut Vec<&'a str>, visit: &mut impl FnM
                 visit_refs(value, scope, visit);
             }
         }
-        Expr::Unary(_, arg) | Expr::Member(arg, _) | Expr::Assign(_, arg) => {
+        Expr::Unary(_, arg)
+        | Expr::Member(arg, _)
+        | Expr::Assign(_, arg) => {
             visit_refs(arg, scope, visit);
         }
         Expr::Binary(_, left, right) | Expr::Index(left, right) => {
@@ -144,6 +174,10 @@ fn visit_refs<'a>(expr: &'a Expr, scope: &mut Vec<&'a str>, visit: &mut impl FnM
             visit_refs(yes, scope, visit);
             visit_refs(no, scope, visit);
         }
-        Expr::Null | Expr::Str(_) | Expr::Num(_) | Expr::Bool(_) | Expr::State(_) => {}
+        Expr::Null
+        | Expr::Str(_)
+        | Expr::Num(_)
+        | Expr::Bool(_)
+        | Expr::State(_) => {}
     }
 }
