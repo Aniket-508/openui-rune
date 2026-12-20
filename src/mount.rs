@@ -289,18 +289,8 @@ impl Mount {
                 let plan = plan(e, "action").or_else(|| plan(e, "share"));
                 // Upstream react-ui: inside a form, a primary button validates
                 // before an action that leaves the page or changes data.
-                let validates = scope.is_some()
-                    && string(e, "variant") == "primary"
-                    && plan.as_ref().is_none_or(|plan| {
-                        plan.steps.iter().any(|s| {
-                            matches!(
-                                s,
-                                Step::ToAssistant { .. }
-                                    | Step::Custom { .. }
-                                    | Step::Run { mutation: true, .. }
-                            )
-                        })
-                    });
+                let validates =
+                    scope.is_some() && string(e, "variant") == "primary" && submits(plan.as_ref());
                 self.press(key, scope, validates, plan);
                 &[]
             }
@@ -383,7 +373,9 @@ impl Mount {
                     field(e, Control::Custom, scope, cx.runtime),
                     cx.previous,
                 );
-                self.press(key, scope, true, plan(e, "action"));
+                let action = plan(e, "action");
+                let validates = submits(action.as_ref());
+                self.press(key, scope, validates, action);
                 &[]
             }
             _ => &[],
@@ -528,4 +520,15 @@ fn slices_fit(e: &Element) -> bool {
     len("labels").is_some_and(|n| n <= 512)
         && len("labels") == len("values")
         && values.iter().all(|v| finite(v).is_some_and(|f| f >= 0.))
+}
+
+fn submits(plan: Option<&Plan>) -> bool {
+    plan.is_none_or(|plan| {
+        plan.steps.iter().any(|s| {
+            matches!(
+                s,
+                Step::ToAssistant { .. } | Step::Custom { .. } | Step::Run { mutation: true, .. }
+            )
+        })
+    })
 }

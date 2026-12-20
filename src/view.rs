@@ -613,14 +613,13 @@ impl<
             if let Some(label) = e.props.get("actionLabel").and_then(Value::as_str) {
                 item = item.trailing_accessory(text(label).font(k.ty.small).color(k.c.text_muted));
             }
-            item = item
-                .chevron()
-                .disabled(s.phase() != Phase::Finished)
-                .on_press(move |state: &mut S, tx: &mut Tx| {
+            item = item.chevron().disabled(!s.enabled(key)).on_press(
+                move |state: &mut S, tx: &mut Tx| {
                     if let Some(target) = write(state).press_at(key) {
                         tx.focus(target, true);
                     }
-                });
+                },
+            );
         }
         item.build(k)
     }

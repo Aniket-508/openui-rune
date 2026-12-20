@@ -360,6 +360,66 @@ second = Mutation("archive", {})"#
 }
 
 #[test]
+fn custom_field_local_action_does_not_validate_sibling_form_fields() {
+    let mut builder = Library::builder();
+    builder.define_field("DayPicker", "Pick a day").unwrap();
+    let mut s = RenderSession::new(builder.build());
+    assert!(s.replace(
+        r#"root = Stack([form])
+form = Form("booking", Buttons([save]), [FormControl("Day", day), FormControl("Email", email)])
+day = DayPicker("day", $day, {required: true}, @Set($hint, "chosen"))
+email = Input("email", null, null, {required: true})
+save = Button("Save", @ToAssistant("Saved"))"#
+    ));
+    assert!(s.edit("day", "Monday"));
+    assert_eq!(s.try_press("day"), PressOutcome::Executed);
+    assert_eq!(
+        s.state("$hint"),
+        Some(&openui_rune::Value::Str("chosen".into()))
+    );
+    assert_eq!(
+        s.try_press("save"),
+        PressOutcome::Invalid {
+            field: "email".into()
+        }
+    );
+}
+
+#[test]
+#[cfg(feature = "native")]
+fn list_item_disables_while_mutation_is_in_flight() {
+    let mut rt = frame(
+        r#"root = Stack([ListBlock([item])])
+item = ListItem("Archive", null, null, "Run", @Run(archive))
+archive = Mutation("archive", {})"#,
+    );
+    rt.update(|ui, _| ui.session_mut().configure_tools(["archive"]));
+    rt.frame(0.02);
+    let key = rt.state.session().widget_key("item").unwrap();
+    let click = |rt: &mut rune::Runtime<Renderer>| {
+        let (x, y) = rt.find(&key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+    };
+    click(&mut rt);
+    let calls = rt.state.session_mut().drain_tools();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        rt.state.session_mut().try_press("item"),
+        PressOutcome::Disabled
+    );
+    click(&mut rt);
+    assert!(rt.state.session_mut().drain_tools().is_empty());
+    rt.update(|ui, _| {
+        assert!(ui.session_mut().complete_tool(calls[0].id, Ok(true.into())));
+    });
+    rt.frame(0.02);
+    click(&mut rt);
+    assert_eq!(rt.state.session_mut().drain_tools().len(), 1);
+}
+
+#[test]
 #[cfg(feature = "native")]
 fn markdown_preserves_multiplication() {
     let rt =
