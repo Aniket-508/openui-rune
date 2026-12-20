@@ -104,4 +104,12 @@ Handle it on the `RenderSession` (`reply.session_mut()` on a `Renderer`):
 
 Steps after a mutation wait for it, and a failure skips them, so the note keeps its text. Different mutations can complete in either order. A pending mutation disables another press that would run it again. The session allows 128 outstanding calls and 128 more waiting for a slot. Further calls fail with a `limit-exceeded` diagnostic. Drain again after completions to pick up waiting calls.
 
-A `Query` runs when streaming finishes and when its inputs change. For timed refreshes on desktop, call `tick(std::time::Instant::now())` on a finished session to establish its clock. Check `next_wake()` after changes and completions. Schedule the next `tick` at that instant, or wait for input if it returns `None`.
+A `Query` runs when streaming finishes and when its inputs change. Timers use the host clock, not a clock read by the session. On desktop call `tick(std::time::Instant::now())` at the start of **every** poll, including when a tool result wakes the host. Deliver results **after** that tick so the next interval starts at completion, not the previous poll. Then check `next_wake()` and schedule a tick at that instant, or wait for input if it returns `None`.
+
+```rust
+session.tick(std::time::Instant::now());
+for (id, result) in completed {
+    let _ = session.complete_tool(id, result);
+}
+let deadline = session.next_wake();
+```

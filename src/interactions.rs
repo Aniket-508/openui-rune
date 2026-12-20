@@ -53,6 +53,8 @@ impl RenderSession {
         })
     }
     /// Report one authorized tool result. Late replies from replaced programs are ignored.
+    /// Timed queries schedule from the latest [`Self::tick`]. Tick at the start
+    /// of each poll, including when a result arrives between scheduled wakeups.
     #[must_use]
     pub fn complete_tool(&mut self, id: u64, result: Result<Json, String>) -> bool {
         if self.phase != Phase::Finished {
@@ -389,6 +391,21 @@ mod tests {
             assert!(s.complete_tool(call.id, Ok(Json::Null)));
         }
         assert_eq!(s.drain_tools().len(), crate::tools::MAX_DEFERRED);
+    }
+
+    #[test]
+    fn timed_query_schedules_from_the_completion_poll() {
+        let mut s = session(
+            &["poll"],
+            "root = Stack([])\na = Query(\"poll\", {}, \"none\", 2)",
+        );
+        let start = Instant::now();
+        s.tick(start);
+        let first = only(&mut s);
+        let completed = start + Duration::from_secs(10);
+        s.tick(completed);
+        assert!(s.complete_tool(first.id, Ok(Json::Null)));
+        assert_eq!(s.next_wake(), Some(completed + Duration::from_secs(2)));
     }
 
     #[test]
