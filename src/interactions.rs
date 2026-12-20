@@ -77,12 +77,17 @@ impl RenderSession {
         self.refresh();
         true
     }
-    /// Earliest refresh on the host clock. Call `tick` once to establish its epoch.
+    /// Next refresh or timer recheck on the host clock. Call `tick` to establish its epoch.
     pub fn next_wake(&self) -> Option<Instant> {
         let (epoch, now) = self.clock?;
         let deadline = epoch.checked_add(std::time::Duration::from_millis(self.wake_ms?))?;
-        // A manually refetched query can still advertise its old deadline while in flight.
-        (deadline > now).then_some(deadline)
+        // A pending manual refetch can mask every later deadline in the runtime's
+        // single Wake. Recheck on a frame boundary rather than spinning or sleeping forever.
+        if deadline <= now {
+            now.checked_add(std::time::Duration::from_millis(16))
+        } else {
+            Some(deadline)
+        }
     }
     /// Advance refresh timers from the host's poll loop, never from view construction.
     pub fn tick(&mut self, now: Instant) {
@@ -384,6 +389,33 @@ mod tests {
             assert!(s.complete_tool(call.id, Ok(Json::Null)));
         }
         assert_eq!(s.drain_tools().len(), crate::tools::MAX_DEFERRED);
+    }
+
+    #[test]
+    fn pending_manual_refetch_does_not_hide_another_timer() {
+        let mut s = session(
+            &["poll"],
+            r#"root = Stack([again])
+again = Button("Refresh", @Run(a))
+a = Query("poll", {}, "none", 1)
+b = Query("poll", {}, "none", 2)"#,
+        );
+        let start = Instant::now();
+        s.tick(start);
+        for call in s.drain_tools() {
+            assert!(s.complete_tool(call.id, Ok(Json::Null)));
+        }
+        assert_eq!(s.try_press("again"), PressOutcome::Executed);
+        assert_eq!(only(&mut s).statement, "a");
+        s.tick(start + Duration::from_secs(1));
+        let mut now = start + Duration::from_secs(1);
+        while now < start + Duration::from_secs(2) {
+            let next = s.next_wake().expect("b still has a timer");
+            assert!(next > now && next <= start + Duration::from_millis(2020));
+            s.tick(next);
+            now = next;
+        }
+        assert_eq!(only(&mut s).statement, "b");
     }
 
     #[test]
