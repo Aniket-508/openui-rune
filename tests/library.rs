@@ -9,6 +9,68 @@ fn badge() -> ComponentDef {
         .param(Param::optional("tone", Type::String).with_default("green"))
 }
 
+#[test]
+fn fallible_views_show_a_fallback_without_panicking() {
+    let mut builder = Library::builder();
+    builder
+        .register_fallible(badge(), |_, _| Err("unavailable"))
+        .unwrap();
+    let library = builder.build();
+    let size = (440., 390.);
+    let mut rt = App::new(AppSpec::new(
+        "Test",
+        size,
+        Renderer::default,
+        Renderer::view,
+    ))
+    .headless_runtime(size, Env::default());
+    rt.update(|ui, _| {
+        *ui = Renderer::new(library);
+        assert!(ui.set_source(r#"root = Stack([Badge("Ready")])"#));
+    });
+    rt.frame(0.);
+    assert!(rt.a11y_json().contains("Badge failed to render"));
+}
+
+#[test]
+fn a_registered_field_edits_and_dispatches_from_a_native_callback() {
+    fn init() -> Renderer {
+        let mut builder = Library::builder();
+        builder
+            .register_field("DayPicker", "Choose a day", |props, kit| {
+                let (field, value) = props.field().unwrap();
+                openui_rune::kit::Button::new(if value.is_empty() { "Pick" } else { value })
+                    .on_press(move |ui: &mut Renderer, _: &mut rune::Tx| {
+                        assert!(field.edit(ui.session_mut(), "Monday"));
+                        assert_eq!(
+                            field.press(ui.session_mut()),
+                            openui_rune::PressOutcome::Executed
+                        );
+                    })
+                    .build(kit)
+            })
+            .unwrap();
+        let mut ui = Renderer::new(builder.build());
+        assert!(ui.set_source(
+            r#"root = Stack([day])
+day = DayPicker("day", $day, null, @ToAssistant("Picked"))"#
+        ));
+        ui
+    }
+    let size = (440., 390.);
+    let mut rt = App::new(AppSpec::new("Test", size, init, Renderer::view))
+        .headless_runtime(size, Env::default());
+    rt.frame(0.);
+    let (x, y) = rt
+        .find(&rt.state.session().widget_key("day").unwrap())
+        .unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert_eq!(rt.state.drain_events()[0].form_state["$day"], "Monday");
+    assert!(rt.a11y_json().contains("Monday"));
+}
+
 fn library() -> Library {
     let mut lib = Library::default();
     lib.register(badge(), |props, kit| {

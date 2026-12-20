@@ -1,7 +1,22 @@
 use super::*;
 use crate::mount::Control;
 use crate::tools::ToolCall;
-use openui_lang::runtime::ToolError;
+use openui_lang::{Plan, Step, runtime::ToolError};
+
+/// Whether an action started. A dispatched mutation can still fail asynchronously.
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PressOutcome {
+    Executed,
+    Disabled,
+    Invalid { field: String },
+    NotFound,
+}
+
+pub(super) struct Continuation {
+    scope: Option<String>,
+    steps: std::vec::IntoIter<Step>,
+}
 
 impl RenderSession {
     /// Authorize exactly these tool names (case-sensitive). A finished reply
@@ -38,6 +53,8 @@ impl RenderSession {
         })
     }
     /// Report one authorized tool result. Late replies from replaced programs are ignored.
+    /// Timed queries schedule from the latest [`Self::tick`]. Tick at the start
+    /// of each poll, including when a result arrives between scheduled wakeups.
     #[must_use]
     pub fn complete_tool(&mut self, id: u64, result: Result<Json, String>) -> bool {
         if self.phase != Phase::Finished {
@@ -51,16 +68,35 @@ impl RenderSession {
             Err(message) => Err(ToolError::Failed(message)),
         };
         let now = self.clock();
+        let success = result.is_ok();
         let effects = self.runtime.deliver(fetch, result, now);
         self.run(effects);
+        if let Some(plan) = self.continuations.remove(&fetch)
+            && success
+        {
+            self.run_plan(plan, true);
+        }
         self.refresh();
         true
+    }
+    /// Next refresh or timer recheck on the host clock. Call `tick` to establish its epoch.
+    pub fn next_wake(&self) -> Option<Instant> {
+        let (epoch, now) = self.clock?;
+        let deadline = epoch.checked_add(std::time::Duration::from_millis(self.wake_ms?))?;
+        // A pending manual refetch can mask every later deadline in the runtime's
+        // single Wake. Recheck on a frame boundary rather than spinning or sleeping forever.
+        if deadline <= now {
+            now.checked_add(std::time::Duration::from_millis(16))
+        } else {
+            Some(deadline)
+        }
     }
     /// Advance refresh timers from the host's poll loop, never from view construction.
     pub fn tick(&mut self, now: Instant) {
         if self.phase == Phase::Finished {
             let epoch = self.clock.map_or(now, |(epoch, _)| epoch);
             self.clock = Some((epoch, now));
+            self.wake_ms = None;
             let effects = self.runtime.tick(self.clock());
             self.run(effects);
             self.report();
@@ -126,56 +162,118 @@ impl RenderSession {
     }
     #[must_use]
     pub fn press(&mut self, statement: &str) -> bool {
-        let Some(&key) = self.mount.statements.get(statement) else {
-            return false;
-        };
-        if !self.mount.buttons.contains_key(&key) || self.phase != Phase::Finished {
-            return false;
-        }
-        self.press_at(key);
-        true
+        // Compatibility: true means the finished page recognized this button.
+        self.phase == Phase::Finished && self.try_press(statement) != PressOutcome::NotFound
     }
+    /// Press by statement, distinguishing a blocked action from a dispatched one.
+    #[must_use]
+    pub fn try_press(&mut self, statement: &str) -> PressOutcome {
+        let Some(&key) = self.mount.statements.get(statement) else {
+            return PressOutcome::NotFound;
+        };
+        self.dispatch(key).0
+    }
+    #[cfg(feature = "native")]
     pub(crate) fn submit_from(&mut self, key: Key) -> Option<String> {
         let scope = self.mount.fields.get(&key)?.address.scope.as_ref()?;
         let button = self
             .mount
             .buttons
             .iter()
-            .find(|(_, b)| b.validates && b.scope.as_ref() == Some(scope))?
+            .find(|(key, b)| {
+                !self.mount.fields.contains_key(*key)
+                    && b.validates
+                    && b.scope.as_ref() == Some(scope)
+                    && self.enabled(**key)
+            })?
             .0;
         self.press_at(*button)
     }
     /// Run a pressable's action. Returns the first invalid field's widget to focus.
+    #[cfg(feature = "native")]
     pub(crate) fn press_at(&mut self, key: Key) -> Option<String> {
-        if self.phase != Phase::Finished {
-            return None;
+        self.dispatch(key).1
+    }
+    pub(crate) fn enabled(&self, key: Key) -> bool {
+        self.phase == Phase::Finished && self.mount.buttons.get(&key)
+            .and_then(|button| button.plan.as_ref())
+            .is_some_and(|plan| !plan.steps.is_empty() && !plan.steps.iter().any(|step| {
+                matches!(step, Step::Run { statement, mutation: true } if self.tools.running(statement))
+            }))
+    }
+    pub(crate) fn dispatch(&mut self, key: Key) -> (PressOutcome, Option<String>) {
+        let Some(button) = self.mount.buttons.get(&key) else {
+            return (PressOutcome::NotFound, None);
+        };
+        if !self.enabled(key) {
+            return (PressOutcome::Disabled, None);
         }
-        let button = self.mount.buttons.get(&key)?;
-        let plan = button.plan.as_ref()?;
-        if button.validates {
-            let mut invalid = false;
-            let mut focus = None;
+        let plan = button.plan.as_ref().expect("enabled button has a plan");
+        let own_field = self.mount.fields.contains_key(&key);
+        if button.validates || own_field {
+            let mut invalid = None;
             for (&id, field) in &mut self.mount.fields {
-                if field.address.scope != button.scope {
+                let in_scope = button.validates && field.address.scope == button.scope;
+                if !in_scope && id != key {
                     continue;
                 }
                 field.validate();
-                if field.error.is_some() && !invalid {
-                    invalid = true;
-                    focus = field.focus(id);
+                if field.error.is_some() && invalid.is_none() {
+                    invalid = Some((
+                        PressOutcome::Invalid {
+                            field: field.address.name.clone(),
+                        },
+                        field.focus(id),
+                    ));
                 }
             }
-            if invalid {
-                return focus;
+            if let Some(result) = invalid {
+                return result;
             }
         }
         self.action_issue = None;
-        let effects = self
-            .runtime
-            .act(&button.label, button.scope.as_deref(), Some(plan));
-        self.run(effects);
+        self.run_plan(
+            Continuation {
+                scope: button.scope.clone(),
+                steps: plan.steps.clone().into_iter(),
+            },
+            false,
+        );
         self.refresh();
-        None
+        (PressOutcome::Executed, None)
+    }
+
+    // openui-lang 0.1 has one suspended plan per runtime. Own the remaining
+    // steps per fetch, and emit each event before the next step can reset state.
+    fn run_plan(&mut self, mut plan: Continuation, mut fields_changed: bool) {
+        while let Some(step) = plan.steps.next() {
+            let mutation = matches!(step, Step::Run { mutation: true, .. });
+            // A state write or a completed mutation can change conditional form fields.
+            if matches!(
+                step,
+                Step::Set { .. } | Step::Reset { .. } | Step::Run { .. }
+            ) {
+                fields_changed = true;
+            } else if fields_changed && plan.scope.is_some() {
+                self.refresh();
+                fields_changed = false;
+            }
+            let effects =
+                self.runtime
+                    .act("", plan.scope.as_deref(), Some(&Plan { steps: vec![step] }));
+            if mutation {
+                if let Some(Effect::Fetch {
+                    id, mutation: true, ..
+                }) = effects.first()
+                    && plan.steps.len() != 0
+                {
+                    self.continuations.insert(*id, plan);
+                }
+                self.run(effects);
+                return;
+            }
+            self.run(effects);
+        }
     }
 }
 
@@ -294,6 +392,65 @@ mod tests {
     }
 
     #[test]
+    fn overflow_is_reported_and_the_backlog_stays_bounded() {
+        let mut source = String::from("root = Stack([])\n");
+        let limit = MAX_PENDING + crate::tools::MAX_DEFERRED;
+        for i in 0..=limit {
+            source.push_str(&format!("q{i} = Query(\"read\", {{}}, {{}})\n"));
+        }
+        let mut s = session(&["read"], &source);
+        assert!(s.diagnostics().iter().any(|i| i.code == "limit-exceeded"));
+        let calls = s.drain_tools();
+        assert_eq!(calls.len(), MAX_PENDING);
+        for call in calls {
+            assert!(s.complete_tool(call.id, Ok(Json::Null)));
+        }
+        assert_eq!(s.drain_tools().len(), crate::tools::MAX_DEFERRED);
+    }
+
+    #[test]
+    fn timed_query_schedules_from_the_completion_poll() {
+        let mut s = session(
+            &["poll"],
+            "root = Stack([])\na = Query(\"poll\", {}, \"none\", 2)",
+        );
+        let start = Instant::now();
+        s.tick(start);
+        let first = only(&mut s);
+        let completed = start + Duration::from_secs(10);
+        s.tick(completed);
+        assert!(s.complete_tool(first.id, Ok(Json::Null)));
+        assert_eq!(s.next_wake(), Some(completed + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn pending_manual_refetch_does_not_hide_another_timer() {
+        let mut s = session(
+            &["poll"],
+            r#"root = Stack([again])
+again = Button("Refresh", @Run(a))
+a = Query("poll", {}, "none", 1)
+b = Query("poll", {}, "none", 2)"#,
+        );
+        let start = Instant::now();
+        s.tick(start);
+        for call in s.drain_tools() {
+            assert!(s.complete_tool(call.id, Ok(Json::Null)));
+        }
+        assert_eq!(s.try_press("again"), PressOutcome::Executed);
+        assert_eq!(only(&mut s).statement, "a");
+        s.tick(start + Duration::from_secs(1));
+        let mut now = start + Duration::from_secs(1);
+        while now < start + Duration::from_secs(2) {
+            let next = s.next_wake().expect("b still has a timer");
+            assert!(next > now && next <= start + Duration::from_millis(2020));
+            s.tick(next);
+            now = next;
+        }
+        assert_eq!(only(&mut s).statement, "b");
+    }
+
+    #[test]
     fn timed_refresh_keeps_previous_data_until_success() {
         let mut s = session(
             &["poll"],
@@ -303,11 +460,13 @@ mod tests {
         s.tick(start);
         let first = only(&mut s);
         assert!(s.complete_tool(first.id, Ok(json!("old"))));
+        assert_eq!(s.next_wake(), Some(start + Duration::from_secs(2)));
         assert_eq!(texts(&s), ["old"]);
         s.tick(start + Duration::from_secs(1));
         assert!(s.drain_tools().is_empty());
         s.tick(start + Duration::from_secs(2));
         let refresh = only(&mut s);
+        assert_eq!(s.next_wake(), None);
         // Never two timer-driven fetches of one query at once.
         s.tick(start + Duration::from_secs(7));
         assert!(s.drain_tools().is_empty());
@@ -318,6 +477,7 @@ mod tests {
         let retry = only(&mut s);
         // A replaced reply ignores late results.
         assert!(s.replace(s.source().to_owned().as_str()));
+        assert_eq!(s.next_wake(), None);
         assert!(!s.complete_tool(retry.id, Ok(json!("wrong mount"))));
         let active = only(&mut s);
         assert!(s.complete_tool(active.id, Ok(json!("new"))));

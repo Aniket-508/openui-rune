@@ -38,7 +38,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Rust tests
-        run: cargo test --locked --lib --test library --test renderer --test conformance
+        run: cargo test --locked --lib --tests
       - name: Doc tests
         run: cargo test --locked --doc
       - name: API docs
@@ -58,6 +58,25 @@ jobs:
           else
             cargo package --locked --list
           fi
+
+  compatibility:
+    name: Minimum Rust, headless and WebAssembly
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Headless session
+        run: cargo test --locked --no-default-features
+      - name: Playground
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo check --locked -p openui-rune-playground --target wasm32-unknown-unknown
+      - name: Native library on minimum Rust
+        run: |
+          msrv=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "openui-rune") | .rust_version')
+          rustup toolchain install "$msrv" --profile minimal
+          cargo +"$msrv" check --locked --lib
 
   consumer:
     name: Independent Git consumer

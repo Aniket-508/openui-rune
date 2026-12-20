@@ -20,6 +20,11 @@ test('the actual server prompt preserves native signatures and capabilities', ()
   }
   assert.doesNotMatch(prompt, /automatically send their label|## Mutation|## Query/);
   assert.match(prompt, /Buttons without an action are disabled/);
+  assert.doesNotMatch(prompt, /button to "(submit|button)"/);
+  assert.match(prompt, /primary variant for a form submit button and secondary for cancel/);
+  const { properties } = library.schema.$defs.Button;
+  assert.ok(['primary', 'secondary'].every(v => properties.variant.enum.includes(v)));
+  assert.deepEqual(properties.type.enum, ['normal', 'destructive']);
   const connected = runePrompt(library, { tools: [{ name: 'load_orders', description: 'Read orders', inputSchema: {}, outputSchema: {} }] });
   assert.match(connected, /load_orders/);
   assert.match(connected, /@Run\(/);

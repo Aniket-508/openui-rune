@@ -21,7 +21,7 @@ export function runePrompt(library, { tools = [], editMode = false } = {}) {
       additionalRules: [
         'Use only the listed components. TextContent displays plain text.',
         'Give each form a unique name and each field a unique name in its form.',
-        'Set the type of a form submit button to "submit" and of a cancel button to "button".',
+        'Use the primary variant for a form submit button and secondary for cancel. Give both explicit actions. Omit type unless the action is destructive.',
       ],
     },
   });

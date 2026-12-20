@@ -58,7 +58,7 @@ function interrupt() {
   stream.textContent = 'Replay stream';
   $('#progress').textContent = '';
   events.textContent = idle;
-  diagnostics([]);
+  // WASM sends changes only, including an empty list when the issue clears.
 }
 
 function render() {

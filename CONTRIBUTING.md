@@ -8,10 +8,13 @@ You need stable Rust (pinned in `rust-toolchain.toml`), Node.js 22.19+ and pnpm.
 pnpm install
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked --lib --test library --test renderer --test conformance
+cargo test --locked --lib --tests
+cargo test --locked --no-default-features
 cargo test --locked --doc
 pnpm prompt:test
 ```
+
+For local performance comparisons run `cargo test --locked --release --test performance -- --ignored --nocapture --test-threads=1`. These medians exclude layout and painting. Table timings measure redraws after the first build.
 
 | Path | Workspace | Purpose |
 | --- | --- | --- |

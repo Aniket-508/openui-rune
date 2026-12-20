@@ -1,7 +1,6 @@
 //! Embeddable OpenUI Lang sessions and native Rune views.
-//! Start with [`Renderer::default`] and [`Renderer::view`]. Register native views
-//! with [`Library::register`] before creating a renderer. For shared Kit overlays
-//! use [`render`] with [`Renderer::session`] and [`Renderer::session_mut`].
+//! With the default `native` feature, start with `Renderer::default` and `Renderer::view`.
+//! Disable default features for a headless [`RenderSession`] with no Rune dependencies.
 //!
 //! The language itself (parsing, streaming, evaluation, state, queries,
 //! mutations and actions) is [`openui_lang`]; this crate mounts its pages as
@@ -13,20 +12,30 @@ mod component;
 pub mod history;
 mod mount;
 mod registry;
+#[cfg(feature = "native")]
 mod renderer;
 mod session;
+#[cfg(feature = "native")]
 pub mod theme;
 mod tools;
+#[cfg(feature = "native")]
 mod view;
+#[cfg(feature = "native")]
 pub use theme::theme;
+#[cfg(feature = "native")]
 pub use view::render;
 
 pub use component::{ComponentDef, Param, Type};
 pub use openui_lang;
 pub use openui_lang::Value;
-pub use registry::{Library, Props, RegistrationError};
+#[cfg(feature = "native")]
+pub use registry::{FieldHandle, Props};
+pub use registry::{Library, LibraryBuilder, RegistrationError};
+#[cfg(feature = "native")]
 pub use renderer::Renderer;
+#[cfg(feature = "native")]
 pub use rune;
+#[cfg(feature = "native")]
 pub use rune_kit_core as kit;
-pub use session::{HostEvent, Issue, Phase, RenderSession, StreamId};
+pub use session::{HostEvent, Issue, Phase, PressOutcome, RenderSession, StreamId};
 pub use tools::ToolCall;
