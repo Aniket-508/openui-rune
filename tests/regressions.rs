@@ -152,6 +152,27 @@ fn retry_discards_superseded_defaults() {
 }
 
 #[test]
+fn standalone_custom_action_validates_only_its_own_field() {
+    let mut builder = Library::builder();
+    builder.define_field("DayPicker", "Pick a day").unwrap();
+    let mut s = RenderSession::new(builder.build());
+    assert!(s.replace(
+        r#"root = Stack([note, day])
+note = Input("note", null, null, {required: true})
+day = DayPicker("day", $day, {required: true}, @ToAssistant("Picked"))"#
+    ));
+    assert_eq!(
+        s.try_press("day"),
+        PressOutcome::Invalid {
+            field: "day".into()
+        }
+    );
+    assert!(s.drain_events().is_empty());
+    assert!(s.edit("day", "Monday"));
+    assert_eq!(s.try_press("day"), PressOutcome::Executed);
+}
+
+#[test]
 fn custom_fields_validate_bind_and_dispatch() {
     let mut builder = Library::builder();
     builder.define_field("DayPicker", "Pick a day").unwrap();

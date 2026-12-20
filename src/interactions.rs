@@ -212,7 +212,7 @@ impl RenderSession {
         if button.validates {
             let mut invalid = None;
             for (&id, field) in &mut self.mount.fields {
-                if field.address.scope != button.scope {
+                if field.address.scope != button.scope || (button.scope.is_none() && id != key) {
                     continue;
                 }
                 field.validate();

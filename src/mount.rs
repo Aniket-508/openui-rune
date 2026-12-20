@@ -383,7 +383,7 @@ impl Mount {
                     field(e, Control::Custom, scope, cx.runtime),
                     cx.previous,
                 );
-                self.press(key, scope, scope.is_some(), plan(e, "action"));
+                self.press(key, scope, true, plan(e, "action"));
                 &[]
             }
             _ => &[],
