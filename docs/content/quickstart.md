@@ -28,7 +28,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-openui-rune = { git = "https://github.com/Aniket-508/openui-rune", tag = "v0.4.0" }
+openui-rune = { git = "https://github.com/Aniket-508/openui-rune", tag = "v0.5.0" }
 
 # Rune is pre-release. These overrides belong at the consuming workspace root.
 [patch.crates-io]
@@ -76,14 +76,14 @@ cargo run
 
 The first build is slow. Then a window opens. Press **Add guest** and the count goes from 0 to 1, with no network request.
 
-The full [starter](https://github.com/Aniket-508/openui-rune/tree/v0.4.0/starter) adds a [custom component](/custom-components) and prints the events the reply sends to your app.
+The full [starter](https://github.com/Aniket-508/openui-rune/tree/v0.5.0/starter) adds a [custom component](/custom-components) and prints the events the reply sends to your app.
 
 ## Add it to an existing app
 
 Your workspace must use Rune revision [700d8b3](https://github.com/anomalyco/rune/tree/700d8b338ddfba20996ddef1f444b7e78ae9342c) with the patches above. Then:
 
 ```sh
-cargo add openui-rune --git https://github.com/Aniket-508/openui-rune --tag v0.4.0
+cargo add openui-rune --git https://github.com/Aniket-508/openui-rune --tag v0.5.0
 ```
 
 Mount the reply with [`Renderer::embed`](/embedding). On another Rune revision, move the whole workspace to this one first. Types from two revisions don't mix, even when both are called `El`.
