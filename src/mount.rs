@@ -374,7 +374,7 @@ impl Mount {
                     cx.previous,
                 );
                 let action = plan(e, "action");
-                let validates = submits(action.as_ref());
+                let validates = scope.is_some() && submits(action.as_ref());
                 self.press(key, scope, validates, action);
                 &[]
             }

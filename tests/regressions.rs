@@ -371,6 +371,13 @@ day = DayPicker("day", $day, {required: true}, @Set($hint, "chosen"))
 email = Input("email", null, null, {required: true})
 save = Button("Save", @ToAssistant("Saved"))"#
     ));
+    assert_eq!(
+        s.try_press("day"),
+        PressOutcome::Invalid {
+            field: "day".into()
+        }
+    );
+    assert_eq!(s.state("$hint"), Some(&openui_rune::Value::Null));
     assert!(s.edit("day", "Monday"));
     assert_eq!(s.try_press("day"), PressOutcome::Executed);
     assert_eq!(

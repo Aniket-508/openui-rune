@@ -209,10 +209,12 @@ impl RenderSession {
             return (PressOutcome::Disabled, None);
         }
         let plan = button.plan.as_ref().expect("enabled button has a plan");
-        if button.validates {
+        let own_field = self.mount.fields.contains_key(&key);
+        if button.validates || own_field {
             let mut invalid = None;
             for (&id, field) in &mut self.mount.fields {
-                if field.address.scope != button.scope || (button.scope.is_none() && id != key) {
+                let in_scope = button.validates && field.address.scope == button.scope;
+                if !in_scope && id != key {
                     continue;
                 }
                 field.validate();
