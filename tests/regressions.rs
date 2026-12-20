@@ -76,6 +76,25 @@ cancel = Button("Cancel", @ToAssistant("Cancel"), "secondary")"#,
 }
 
 #[test]
+fn event_uses_fields_selected_by_the_previous_action_step() {
+    let mut s = loaded(
+        r#"root = Stack([form])
+$swap = false
+$before = "old"
+$after = "new"
+form = Form("prefs", Buttons([save]), $swap ? [second] : [first])
+first = FormControl("Before", Input("before", null, null, null, $before))
+second = FormControl("After", Input("after", null, null, null, $after))
+save = Button("Save", Action([@Set($swap, true), @ToAssistant("Saved")]))"#,
+    );
+    assert_eq!(s.try_press("save"), PressOutcome::Executed);
+    assert_eq!(
+        s.drain_events()[0].form_state,
+        serde_json::json!({"$after":"new"})
+    );
+}
+
+#[test]
 fn form_does_not_submit_removed_fields_or_other_forms() {
     let source = r#"root = Stack([form, other])
 form = Form("prefs", Buttons([save]), [FormControl("City", city)])

@@ -74,7 +74,7 @@ impl RenderSession {
         if let Some(plan) = self.continuations.remove(&fetch)
             && success
         {
-            self.run_plan(plan);
+            self.run_plan(plan, true);
         }
         self.refresh();
         true
@@ -230,19 +230,32 @@ impl RenderSession {
             }
         }
         self.action_issue = None;
-        self.run_plan(Continuation {
-            scope: button.scope.clone(),
-            steps: plan.steps.clone().into_iter(),
-        });
+        self.run_plan(
+            Continuation {
+                scope: button.scope.clone(),
+                steps: plan.steps.clone().into_iter(),
+            },
+            false,
+        );
         self.refresh();
         (PressOutcome::Executed, None)
     }
 
     // openui-lang 0.1 has one suspended plan per runtime. Own the remaining
     // steps per fetch, and emit each event before the next step can reset state.
-    fn run_plan(&mut self, mut plan: Continuation) {
+    fn run_plan(&mut self, mut plan: Continuation, mut fields_changed: bool) {
         while let Some(step) = plan.steps.next() {
             let mutation = matches!(step, Step::Run { mutation: true, .. });
+            // A state write or a completed mutation can change conditional form fields.
+            if matches!(
+                step,
+                Step::Set { .. } | Step::Reset { .. } | Step::Run { .. }
+            ) {
+                fields_changed = true;
+            } else if fields_changed && plan.scope.is_some() {
+                self.refresh();
+                fields_changed = false;
+            }
             let effects =
                 self.runtime
                     .act("", plan.scope.as_deref(), Some(&Plan { steps: vec![step] }));
