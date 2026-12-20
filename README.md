@@ -14,7 +14,7 @@
   <a href="https://github.com/Aniket-508/openui-rune/actions/workflows/ci.yml"><img src="https://github.com/Aniket-508/openui-rune/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://github.com/Aniket-508/openui-rune/releases/latest"><img src="https://img.shields.io/github/v/release/Aniket-508/openui-rune?color=ef5025&label=release" alt="Latest release"></a>
   <a href="#spec-coverage"><img src="https://img.shields.io/badge/OpenUI_Lang_1.0-59%2F59_fixtures-2ea44f" alt="OpenUI Lang conformance: 59 of 59 fixtures"></a>
-  <img src="https://img.shields.io/badge/rust-1.88%2B-18151a?logo=rust" alt="Rust 1.88+">
+  <img src="https://img.shields.io/badge/rust-1.98%2B-18151a?logo=rust" alt="Rust 1.98+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
@@ -39,7 +39,7 @@ It works like `@openuidev/react-lang`, but for Rust desktop and WebAssembly apps
 - ✅ **Spec complete.** Passes all 59 official OpenUI Lang 1.0 conformance fixtures, plus the 1.1 additions.
 - 🧩 **Official components.** 42 components with the official names and signatures, so output from the official prompt renders unchanged.
 - 🦀 **Your own views.** Register a Rust view with a typed signature. The parser, validator and exported `LibrarySpec` all pick it up.
-- 🛡️ **Safe on untrusted output.** Uses `#![forbid(unsafe_code)]` and bounded parsing. Invalid statements are dropped while the rest still renders. A custom view that panics shows an error instead of crashing your app.
+- 🛡️ **Bounded parsing.** Uses `#![forbid(unsafe_code)]`. Invalid statements are dropped while the rest still renders. Custom view panics show a fallback only on unwinding builds. Use `Library::builder().register_fallible(...)` for expected errors, including on WebAssembly.
 
 ## Quick start
 
@@ -75,7 +75,9 @@ Keep one `Renderer` per reply. In your host loop:
 - `diagnostics()` returns parser, validation and runtime problems.
 - `set_source()` renders a complete answer in one call.
 
-For overlapping producers, see [stream IDs](https://openui-rune.vercel.app/streaming).
+Use `ui.push_many(deltas)` to process a frame's worth of tokens together. For overlapping producers, see [stream IDs](https://openui-rune.vercel.app/streaming).
+
+**Headless use:** Set `default-features = false` on the dependency to validate, replay and interact with replies through `RenderSession` without compiling Rune. Use `Library::builder().define(...)` or `define_field(...)` to match a native app's custom schema. The default `native` feature adds Rune, `Renderer`, view callbacks and themes.
 
 ## Custom components
 

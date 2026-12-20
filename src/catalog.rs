@@ -130,7 +130,7 @@ fn size() -> Param {
     choice("size", ["small", "medium", "large"], "medium")
 }
 
-fn rules() -> Param {
+pub(crate) fn rules() -> Param {
     use Type::{Boolean, Number, String};
     Param::optional(
         "rules",
@@ -299,7 +299,10 @@ impl Kind {
                 .param(Param::optional("fields", Type::list(slot([FormControl]))).with_default(json!([]))),
             FormControl => component("Label one input. Use hint for short help text.")
                 .param(Param::required("label", String))
-                .param(Param::required("input", slot([Input, TextArea, Select, CheckBoxGroup, RadioGroup])))
+                .param(Param::required("input", Type::components(
+                    [Input, TextArea, Select, CheckBoxGroup, RadioGroup].into_iter().map(|k| k.name().to_owned())
+                        .chain(custom.iter().filter(|d| d.params().iter().any(Param::is_bindable)).map(|d| d.name().to_owned()))
+                )))
                 .param(Param::optional("hint", String)),
             Input => component("Single-line field. Use a unique field name; set email: true in rules for validation.")
                 .param(Param::required("name", String))

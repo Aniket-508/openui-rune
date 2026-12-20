@@ -55,7 +55,7 @@ A valid **Submit** queues this `HostEvent`, shown as JSON:
 }
 ```
 
-In Rust, `type` is `kind` and the rest are snake case. In a form, `form_state` holds just that form. Outside one, it holds the page: `$` variables, loose fields and each form by name. Bound fields appear as their variable; untouched fields are omitted.
+In Rust, `type` is `kind` and the rest are snake case. In a form, `form_state` holds just that form. Unbound edits are under the form name. Its bound fields use top-level variable names such as `$note`, with their values at the action step that emitted the event, even if the next step resets them. Outside a form, the snapshot holds the page: `$` variables, loose fields and each form by name.
 
 Drain the queue in your [host](/embedding):
 
@@ -82,6 +82,8 @@ The queue holds 128 events; drain it often. Events come from model output, so re
 
 A button without an action is disabled. Chain steps with `Action([...])`.
 
+Use `session.try_press("saveBtn")` to distinguish `PressOutcome::Executed` (dispatched, not necessarily completed), `Disabled`, `Invalid { field }` and `NotFound`. `session.press(...)` still returns `true` for a recognized button on a finished reply, even when blocked. Enter skips disabled buttons when choosing the form's first validating action.
+
 ## Run tools
 
 Tools stay off until the host allows them. This program asks a `save` tool to store a note:
@@ -100,4 +102,6 @@ Handle it on the `RenderSession` (`reply.session_mut()` on a `Renderer`):
 2. `drain_tools()` returns `ToolCall`s with `id`, `statement`, `tool`, `args` and `mutation`. Check permissions and arguments first.
 3. `complete_tool(call.id, result)` reports a `Result<serde_json::Value, String>`. Results for a replaced reply are ignored.
 
-Steps after a mutation wait for it, and a failure skips them, so the note keeps its text. A `Query` runs when streaming finishes and when its inputs change. For timed refreshes, call `tick(std::time::Instant::now())` from your poll loop.
+Steps after a mutation wait for it, and a failure skips them, so the note keeps its text. Different mutations can complete in either order. A pending mutation disables another press that would run it again. The session allows 128 outstanding calls and 128 more waiting for a slot. Further calls fail with a `limit-exceeded` diagnostic. Drain again after completions to pick up waiting calls.
+
+A `Query` runs when streaming finishes and when its inputs change. For timed refreshes on desktop, call `tick(std::time::Instant::now())` on a finished session to establish its clock. Check `next_wake()` after changes and completions. Schedule the next `tick` at that instant, or wait for input if it returns `None`.

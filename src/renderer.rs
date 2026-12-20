@@ -1,5 +1,41 @@
 use crate::{HostEvent, Issue, Library, RenderSession, StreamId, kit, render};
+use crate::{mount::Mount, view::Widgets};
 use rune::{Cx, El};
+use std::cell::OnceCell;
+
+/// The low-level `render` API accepts a bare session. Attach the native state
+/// on first draw only, so validation and history replay never create widgets.
+#[derive(Default)]
+pub(crate) struct NativeState(OnceCell<Box<Widgets>>);
+
+impl NativeState {
+    pub fn detach(&mut self) {
+        if let Some(widgets) = self.0.get_mut() {
+            widgets.open = None;
+        }
+    }
+
+    pub fn sync(&mut self, mount: &Mount) {
+        if let Some(widgets) = self.0.get_mut() {
+            widgets.sync(mount);
+        }
+    }
+}
+
+impl RenderSession {
+    pub(crate) fn widgets(&self) -> &Widgets {
+        self.native.0.get_or_init(|| {
+            let mut widgets = Box::<Widgets>::default();
+            widgets.sync(&self.mount);
+            widgets
+        })
+    }
+
+    pub(crate) fn widgets_mut(&mut self) -> &mut Widgets {
+        self.widgets();
+        self.native.0.get_mut().expect("initialized above")
+    }
+}
 
 /// State for one interactive reply. Keep it alive across Rune frames.
 ///
@@ -55,6 +91,11 @@ impl Renderer {
     /// re-renders the parsed prefix immediately; batch tokens once per frame.
     pub fn push(&mut self, delta: &str) -> bool {
         self.session.push(self.session.stream_id(), delta)
+    }
+
+    /// Append a frame's worth of ordered deltas, refreshing only once.
+    pub fn push_many(&mut self, deltas: impl IntoIterator<Item = impl AsRef<str>>) -> bool {
+        self.session.push_many(self.session.stream_id(), deltas)
     }
 
     /// End the current stream. Queries run and buttons enable only after this.

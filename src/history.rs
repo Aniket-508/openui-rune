@@ -80,16 +80,26 @@ pub fn encode(
 /// Decode a complete stored text, including an interrupted response. At EOF
 /// a marker counts without a final newline.
 pub fn decode(text: &str) -> StoredMessage<'_> {
+    decode_stream(text, true).0
+}
+
+/// The offset of the winning content line identifies a retry in an append-only stream.
+pub(crate) fn decode_stream(text: &str, end: bool) -> (StoredMessage<'_>, usize) {
+    let text = if end { text } else { complete_prefix(text) };
     if !text.contains(PREFIX) {
-        return StoredMessage {
-            program: Cow::Borrowed(text),
-            library: None,
-            library_version: None,
-            context: None,
-            complete: false,
-            marked: false,
-        };
+        return (
+            StoredMessage {
+                program: Cow::Borrowed(text),
+                library: None,
+                library_version: None,
+                context: None,
+                complete: false,
+                marked: false,
+            },
+            0,
+        );
     }
+    let mut attempt = 0;
     let mut program = Body::default();
     let mut context = None;
     let mut active = Some(&mut program);
@@ -113,6 +123,7 @@ pub fn decode(text: &str) -> StoredMessage<'_> {
         start = offset;
         match kind {
             "content" => {
+                attempt = line_start + 1;
                 // Regeneration replaces everything, including old context
                 // and completion. Only decode the winning attributes.
                 program = Body::default();
@@ -141,7 +152,7 @@ pub fn decode(text: &str) -> StoredMessage<'_> {
             _ => {}
         }
     }
-    StoredMessage {
+    let message = StoredMessage {
         program: program.finish(),
         context: context.map(|body| {
             let body = body.finish();
@@ -151,30 +162,35 @@ pub fn decode(text: &str) -> StoredMessage<'_> {
         library_version,
         complete,
         marked,
-    }
+    };
+    (message, attempt)
 }
 
 /// Decode an accumulated stored-message prefix while it is still growing.
 /// Hold back an unterminated marker line or an inline retry header until
 /// its newline arrives. Use [`decode`] at the end of the stream.
 pub fn decode_partial(text: &str) -> StoredMessage<'_> {
+    decode_stream(text, false).0
+}
+
+fn complete_prefix(text: &str) -> &str {
     let last = text.rsplit_once('\n').map_or(text, |(_, last)| last);
     let start = text.len() - last.len();
     if !last.is_empty() && (PREFIX.starts_with(last) || last.starts_with(PREFIX)) {
-        return decode(strip_newline(&text[..start]));
+        return strip_newline(&text[..start]);
     }
     if let Some(i) = retry(last.strip_suffix('\r').unwrap_or(last)) {
-        return decode(&text[..start + i]);
+        return &text[..start + i];
     }
     if let Some(i) = last.rfind("]]>")
         && CONTENT.starts_with(&last[i..])
     {
-        return decode(&text[..start + i]);
+        return &text[..start + i];
     }
     if let Some(prefix) = text.strip_suffix("]]").or_else(|| text.strip_suffix(']')) {
-        return decode(prefix);
+        return prefix;
     }
-    decode(text)
+    text
 }
 
 fn strip_newline(text: &str) -> &str {

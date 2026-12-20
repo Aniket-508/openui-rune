@@ -1,8 +1,9 @@
+#[cfg(feature = "native")]
+use crate::renderer::NativeState;
 use crate::{
     history,
     mount::{Context, Key, Mount, Node},
     tools::Tools,
-    view::Widgets,
 };
 use indexmap::IndexMap;
 use openui_lang::{
@@ -14,7 +15,7 @@ use openui_lang::{
 use serde::Serialize;
 use serde_json::{Value as Json, json};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::atomic::{AtomicU64, Ordering},
     time::Instant,
 };
@@ -22,6 +23,7 @@ use url::Url;
 
 #[path = "interactions.rs"]
 mod interactions;
+pub use interactions::PressOutcome;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 const MAX_SOURCE: usize = 1024 * 1024;
@@ -118,13 +120,17 @@ pub struct RenderSession {
     /// Problems evaluating `tree`.
     problems: Vec<Problem>,
     pub(crate) mount: Mount,
-    pub(crate) widgets: Widgets,
+    #[cfg(feature = "native")]
+    pub(crate) native: NativeState,
     /// Streamed text before decoding stored-message markers (spec §1.2).
     raw: String,
+    attempt: usize,
     tools: Tools,
+    continuations: HashMap<u64, interactions::Continuation>,
     /// The host's first and latest `tick`. The session never reads the
     /// clock itself, because `Instant::now` panics on `wasm32-unknown-unknown`.
     clock: Option<(Instant, Instant)>,
+    wake_ms: Option<u64>,
     events: Vec<HostEvent>,
     issues: Vec<Issue>,
     changed: bool,
@@ -151,16 +157,21 @@ impl RenderSession {
             tree: None,
             problems: vec![],
             mount: Mount::default(),
-            widgets: Widgets::default(),
+            #[cfg(feature = "native")]
+            native: NativeState::default(),
             raw: String::new(),
+            attempt: 0,
             tools: Tools::default(),
+            continuations: HashMap::new(),
             clock: None,
+            wake_ms: None,
             events: vec![],
             issues: vec![],
             changed: false,
             action_issue: None,
         }
     }
+    #[cfg(feature = "native")]
     pub(crate) fn stream_id(&self) -> StreamId {
         self.generation
     }
@@ -217,12 +228,14 @@ impl RenderSession {
             self.views.parser(),
         ))
     }
+    #[cfg(feature = "native")]
     pub(crate) fn root(&self) -> Option<Node<'_>> {
         Some(Node::root(self.parent, self.tree.as_ref()?))
     }
     pub(crate) fn active(&self) -> bool {
         matches!(self.phase, Phase::Streaming | Phase::Finished)
     }
+    #[cfg(feature = "native")]
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
@@ -230,13 +243,18 @@ impl RenderSession {
     fn detach(&mut self) {
         self.generation = fresh();
         self.tools.reset();
-        self.widgets.open = None;
+        self.wake_ms = None;
+        self.continuations.clear();
+        #[cfg(feature = "native")]
+        self.native.detach();
         self.events.clear();
         self.action_issue = None;
     }
     /// A fresh runtime: no tool results or suspended plans. `keep` carries
     /// over what the user changed.
     fn reset_runtime(&mut self, keep: bool) {
+        self.wake_ms = None;
+        self.continuations.clear();
         let mut runtime = Runtime::new(self.views.parser().clone());
         if keep {
             runtime.restore(&self.runtime.store().changed(), IndexMap::new());
@@ -248,10 +266,14 @@ impl RenderSession {
         self.reset_runtime(keep);
         self.stream = Stream::new();
         self.raw.clear();
+        self.attempt = 0;
         if !keep {
             self.parent = Key(self.generation.0);
             self.mount = Mount::default();
-            self.widgets = Widgets::default();
+            #[cfg(feature = "native")]
+            {
+                self.native = NativeState::default();
+            }
         }
     }
     /// Start a new mounted response. Old tokens cannot append to it.
@@ -268,17 +290,29 @@ impl RenderSession {
     /// `]]>openui:` marker lines are decoded as in a stored message.
     #[must_use]
     pub fn push(&mut self, id: StreamId, delta: &str) -> bool {
+        self.push_many(id, [delta])
+    }
+    /// Append an ordered batch (e.g. one frame of model tokens) with at most one refresh.
+    #[must_use]
+    pub fn push_many(
+        &mut self,
+        id: StreamId,
+        deltas: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> bool {
         if self.generation != id || self.phase != Phase::Streaming {
             return false;
         }
-        if self.raw.len().saturating_add(delta.len()) > MAX_SOURCE {
-            return self.overflow();
-        }
-        if !delta.is_empty() {
-            self.raw.push_str(delta);
-            if self.advance(false) {
-                self.refresh();
+        let start = self.raw.len();
+        for delta in deltas {
+            let delta = delta.as_ref();
+            if self.raw.len().saturating_add(delta.len()) > MAX_SOURCE {
+                self.raw.truncate(start);
+                return self.overflow();
             }
+            self.raw.push_str(delta);
+        }
+        if self.raw.len() != start && self.advance(false) {
+            self.refresh();
         }
         self.active()
     }
@@ -295,17 +329,15 @@ impl RenderSession {
     /// Bring the parser up to the decoded program. A regenerated `content`
     /// section restarts parsing in place, keeping user state.
     fn advance(&mut self, end: bool) -> bool {
-        let parsed = {
-            let decoded = if end {
-                history::decode(&self.raw)
-            } else {
-                history::decode_partial(&self.raw)
-            };
-            if !end && decoded.program == self.stream.text() {
-                return false;
-            }
-            self.stream.set(&decoded.program, end, self.views.parser())
-        };
+        let (decoded, attempt) = history::decode_stream(&self.raw, end);
+        if !end && self.attempt == attempt && decoded.program == self.stream.text() {
+            return false;
+        }
+        let parsed = self.stream.set(&decoded.program, end, self.views.parser());
+        if self.attempt != attempt {
+            self.reset_runtime(true);
+            self.attempt = attempt;
+        }
         self.set_program(parsed);
         true
     }
@@ -442,13 +474,14 @@ impl RenderSession {
                     mutation,
                 } => {
                     if let Err(error) = self.tools.submit(id, statement, tool, &args, mutation) {
+                        self.continuations.remove(&id);
                         let now = self.clock();
                         effects.extend(self.runtime.deliver(id, Err(error), now));
                     }
                 }
                 Effect::Event(event) => self.emit(event),
-                // The host drives refreshes with `tick`; every caller redraws.
-                Effect::Wake { .. } | Effect::Redraw => {}
+                Effect::Wake { at_ms } => self.wake_ms = Some(at_ms),
+                Effect::Redraw => {}
             }
         }
     }
@@ -476,12 +509,38 @@ impl RenderSession {
             self.action_issue = Some(Issue::new("limit-exceeded", "Host event queue is full"));
             return;
         }
+        let form_state = if let Some(scope) = &event.form_name {
+            // A snapshot can include the whole page or edits to fields since removed.
+            let mut scoped = serde_json::Map::new();
+            let mut fields = serde_json::Map::new();
+            for field in self.mount.fields.values() {
+                if field.address.scope.as_ref() != Some(scope) {
+                    continue;
+                }
+                if let Some(name) = &field.binding {
+                    if let Some(value) = self.state(name) {
+                        scoped.insert(name.clone(), value.to_json());
+                    }
+                } else if let Value::Map(snapshot) = &event.form_state
+                    && let Some(Value::Map(data)) = snapshot.get(scope)
+                    && let Some(value) = data.get(&field.address.name)
+                {
+                    fields.insert(field.address.name.clone(), value.to_json());
+                }
+            }
+            if !fields.is_empty() {
+                scoped.insert(scope.clone(), Json::Object(fields));
+            }
+            Json::Object(scoped)
+        } else {
+            event.form_state.to_json()
+        };
         self.events.push(HostEvent {
             kind: event.kind,
             human_friendly_message: event.message,
             params: Value::Map(event.params).to_json(),
             form_name: event.form_name,
-            form_state: event.form_state.to_json(),
+            form_state,
         });
     }
     /// Milliseconds on the runtime's clock: from the host's first `tick` to its
@@ -502,7 +561,8 @@ impl RenderSession {
         };
         let root = self.tree.as_ref().map(|e| Node::root(self.parent, e));
         let next = Mount::build(root, cx);
-        self.widgets.sync(&next);
+        #[cfg(feature = "native")]
+        self.native.sync(&next);
         self.mount = next;
         self.revision += 1;
         if self.phase == Phase::Finished {
@@ -530,6 +590,7 @@ impl RenderSession {
         }
     }
     /// Select a tab, or open an accordion section ("" closes all).
+    #[cfg(feature = "native")]
     pub(crate) fn choose(&mut self, key: Key, value: String) {
         if self.active()
             && let Some(choice) = self.mount.choices.get_mut(&key)
@@ -539,6 +600,7 @@ impl RenderSession {
         }
     }
     /// Write a `$binding` from a native control that has no field, e.g. a dismissed Callout.
+    #[cfg(feature = "native")]
     pub(crate) fn set_binding(&mut self, name: &str, value: Value) {
         if self.active() {
             let effects = self.runtime.write(name, value);

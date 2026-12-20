@@ -147,6 +147,7 @@ pub(crate) struct Address {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Control {
+    Custom,
     Input,
     TextArea,
     Select,
@@ -167,6 +168,7 @@ impl Control {
         })
     }
     /// Edited through a native `TextEdit`.
+    #[cfg(feature = "native")]
     pub fn text(self) -> bool {
         matches!(self, Self::Input | Self::TextArea)
     }
@@ -176,7 +178,7 @@ impl Control {
     }
     pub fn component_type(self) -> &'static str {
         match self {
-            Self::Input => "input",
+            Self::Input | Self::Custom => "input",
             Self::TextArea => "textarea",
             Self::Select => "select",
             Self::Radio => "radio",
@@ -198,9 +200,11 @@ pub(crate) struct Field {
     pub options: Vec<String>,
 }
 impl Field {
+    #[cfg(feature = "native")]
     pub fn text(&self) -> &str {
         self.value.as_str().unwrap_or_default()
     }
+    #[cfg(feature = "native")]
     pub fn checked(&self, item: &str) -> bool {
         self.value.get(item).and_then(Json::as_bool) == Some(true)
     }
@@ -211,7 +215,7 @@ impl Field {
     /// The native widget to focus when this field is invalid.
     pub fn focus(&self, key: Key) -> Option<String> {
         match self.control {
-            Control::Input | Control::TextArea => Some(key.id()),
+            Control::Input | Control::TextArea | Control::Custom => Some(key.id()),
             Control::Select => Some(format!("{}-trigger", key.id())),
             _ => None,
         }
@@ -221,7 +225,6 @@ impl Field {
 pub(crate) struct Button {
     pub scope: Option<String>,
     pub validates: bool,
-    pub label: String,
     pub plan: Option<Plan>,
 }
 #[derive(Default)]
@@ -298,12 +301,12 @@ impl Mount {
                             )
                         })
                     });
-                self.press(key, scope, validates, string(e, "label"), plan);
+                self.press(key, scope, validates, plan);
                 &[]
             }
             Some(Kind::ListItem) => {
                 if let Some(plan) = plan(e, "action") {
-                    self.press(key, None, false, string(e, "title"), Some(plan));
+                    self.press(key, None, false, Some(plan));
                 }
                 &[]
             }
@@ -314,7 +317,7 @@ impl Mount {
                     context: None,
                 };
                 let plan = Plan { steps: vec![say] };
-                self.press(key, None, false, message, Some(plan));
+                self.press(key, None, false, Some(plan));
                 &[]
             }
             Some(
@@ -374,6 +377,15 @@ impl Mount {
                 }
                 &[]
             }
+            None if cx.library.is_field(&e.name) => {
+                self.mount_field(
+                    key,
+                    field(e, Control::Custom, scope, cx.runtime),
+                    cx.previous,
+                );
+                self.press(key, scope, scope.is_some(), plan(e, "action"));
+                &[]
+            }
             _ => &[],
         };
         for &slot in slots {
@@ -395,20 +407,12 @@ impl Mount {
             }
         }
     }
-    fn press(
-        &mut self,
-        key: Key,
-        scope: Option<&str>,
-        validates: bool,
-        label: &str,
-        plan: Option<Plan>,
-    ) {
+    fn press(&mut self, key: Key, scope: Option<&str>, validates: bool, plan: Option<Plan>) {
         self.buttons.insert(
             key,
             Button {
                 scope: scope.map(str::to_owned),
                 validates,
-                label: label.to_owned(),
                 plan,
             },
         );
@@ -457,7 +461,7 @@ fn field(e: &Element, control: Control, scope: Option<&str>, runtime: &Runtime) 
         Control::Radio => ("RadioItem", "value"),
         Control::CheckBoxes => ("CheckBoxItem", "name"),
         Control::Switches => ("SwitchItem", "name"),
-        Control::Input | Control::TextArea => ("", ""),
+        Control::Input | Control::TextArea | Control::Custom => ("", ""),
     };
     let entries = || items(e, "items").filter(move |i| i.name == item);
     let options = entries().map(|i| string(i, option).to_owned()).collect();

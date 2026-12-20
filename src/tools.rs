@@ -13,6 +13,7 @@ use crate::Issue;
 
 // The host may have drained a call without completing it. Count both cases.
 pub(crate) const MAX_PENDING: usize = 128;
+pub(crate) const MAX_DEFERRED: usize = 128;
 // Only the opaque token allocator is shared. A reply from a previous mount
 // must never match a new session, even for the same program and arguments.
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -48,6 +49,11 @@ pub(crate) struct Tools {
 }
 
 impl Tools {
+    pub fn running(&self, statement: &str) -> bool {
+        self.pending
+            .values()
+            .any(|p| p.mutation && p.statement == statement)
+    }
     /// Replace the exact, case-sensitive set of authorized tool names.
     pub fn configure(&mut self, allowlist: impl IntoIterator<Item = impl Into<String>>) {
         self.reset();
@@ -78,6 +84,7 @@ impl Tools {
             let live = |call: &ToolCall| call.mutation || call.statement != statement;
             self.queue.retain(live);
             self.deferred.retain(live);
+            self.promote();
         }
         if !self.allowlist.contains(&tool) {
             let hint = if self.allowlist.is_empty() {
@@ -94,6 +101,12 @@ impl Tools {
             };
             self.errors.insert(statement, issue);
             return Err(ToolError::NotFound { tools });
+        }
+        if self.pending.len() >= MAX_PENDING + MAX_DEFERRED {
+            let message = "Tool queue is full";
+            let problem = issue(&statement, tool, mutation, "limit-exceeded", message);
+            self.errors.insert(statement, problem);
+            return Err(ToolError::Failed(message.into()));
         }
         self.errors.remove(&statement);
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
@@ -151,12 +164,16 @@ impl Tools {
                 self.errors.insert(statement, issue);
             }
         }
+        self.promote();
+        Some(fetch)
+    }
+
+    fn promote(&mut self) {
         while self.outstanding() < MAX_PENDING
             && let Some(call) = self.deferred.pop_front()
         {
             self.queue.push(call);
         }
-        Some(fetch)
     }
 
     pub fn diagnostics(&self) -> impl Iterator<Item = &Issue> {

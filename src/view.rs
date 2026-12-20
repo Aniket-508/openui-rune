@@ -14,18 +14,22 @@ use rune_kit_core::{
     SegmentedControl, Select, SelectOption, Switch, Table, TableColumn, TableState, TableStyle,
     TextArea, TextInput, glyphs,
 };
-use std::{borrow::Cow, collections::HashMap, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+
+type Cells = Arc<Vec<Vec<Cellish>>>;
 
 #[derive(Default)]
 pub(crate) struct Widgets {
     edits: HashMap<Key, TextEdit>,
     tables: HashMap<Key, TableState>,
+    cells: RefCell<HashMap<Key, Cells>>,
     // Lent to a table drawn before its state exists, e.g. while a frame races a refresh.
     detached: TableState,
     pub open: Option<Key>,
 }
 impl Widgets {
     pub fn sync(&mut self, mount: &Mount) {
+        self.cells.get_mut().clear();
         self.edits.retain(|k, _| mount.fields.contains_key(k));
         for (&key, f) in &mount.fields {
             if !f.control.text() {
@@ -117,7 +121,7 @@ impl<
             return col();
         }
         let Some(kind) = Kind::from_name(&e.name) else {
-            return s.views.draw(e, key, k).unwrap_or_else(col);
+            return s.views.draw(e, key, k, s).unwrap_or_else(col);
         };
         let el = match kind {
             Kind::Stack => self.children(stack(e), node, "children"),
@@ -157,7 +161,7 @@ impl<
                     None => e.props.get("visible"),
                 }
                 .and_then(Read::bool);
-                if binding.is_some() && shown != Some(true) {
+                if !shown.unwrap_or(binding.is_none()) {
                     return col();
                 }
                 let mut alert = alert(e, k);
@@ -263,11 +267,7 @@ impl<
                 };
                 self.children(group.gap(8.).w_full(), node, "buttons")
             }
-            Kind::Button => {
-                let enabled = s.phase() == Phase::Finished
-                    && s.mount.buttons.get(&key).is_some_and(|b| b.plan.is_some());
-                button(e, key, rev, enabled, write, k).build(k)
-            }
+            Kind::Button => button(e, key, rev, s.enabled(key), write, k).build(k),
             Kind::Tabs => {
                 let tabs: Vec<_> = node
                     .children("items")
@@ -405,7 +405,7 @@ impl<
                 .key(key.id())
                 .leading(text("↳").font(k.ty.ui).color(k.c.text_muted))
                 .chevron()
-                .disabled(s.phase() != Phase::Finished)
+                .disabled(!s.enabled(key))
                 .on_press(move |state: &mut S, _: &mut Tx| {
                     write(state).press_at(key);
                 })
@@ -431,7 +431,7 @@ impl<
         let invalid = field.error.is_some();
         let on_change = move |state: &mut S, _: &mut Tx| {
             let s = write(state);
-            if let Some(edit) = s.widgets.edits.get(&key)
+            if let Some(edit) = s.widgets().edits.get(&key)
                 && !edit.is_composing()
             {
                 let text = edit.text.clone();
@@ -439,8 +439,9 @@ impl<
             }
         };
         match control {
+            Control::Custom => unreachable!("custom fields draw through their registered view"),
             Control::Input => {
-                let Some(edit) = s.widgets.edits.get(&key) else {
+                let Some(edit) = s.widgets().edits.get(&key) else {
                     return col();
                 };
                 let mut input = TextInput::new(edit).input_mode(match string(e, "type") {
@@ -458,7 +459,9 @@ impl<
                     .placeholder(string(e, "placeholder"))
                     .invalid(invalid)
                     .read_only(!s.active())
-                    .on_edit_opt(move |state: &mut S| write(state).widgets.edits.get_mut(&key))
+                    .on_edit_opt(move |state: &mut S| {
+                        write(state).widgets_mut().edits.get_mut(&key)
+                    })
                     .on_change(on_change)
                     .on_submit(move |state: &mut S, tx| {
                         if let Some(target) = write(state).submit_from(key) {
@@ -469,7 +472,7 @@ impl<
                     .w_full()
             }
             Control::TextArea => {
-                let Some(edit) = s.widgets.edits.get(&key) else {
+                let Some(edit) = s.widgets().edits.get(&key) else {
                     return col();
                 };
                 let rows = e
@@ -483,7 +486,9 @@ impl<
                     .placeholder(string(e, "placeholder"))
                     .invalid(invalid)
                     .read_only(!s.active())
-                    .on_edit_opt(move |state: &mut S| write(state).widgets.edits.get_mut(&key))
+                    .on_edit_opt(move |state: &mut S| {
+                        write(state).widgets_mut().edits.get_mut(&key)
+                    })
                     .on_change(on_change)
                     .build(k)
                     .w_full()
@@ -500,26 +505,27 @@ impl<
                     .label(label)
                     .placeholder(string(e, "placeholder"))
                     .current(Some(field.text()))
-                    .open(s.widgets.open == Some(key))
+                    .open(s.widgets().open == Some(key))
                     .disabled(!s.active())
                     .invalid(invalid)
                     .control_size(size(e))
                     .on_toggle(move |state: &mut S| {
                         let s = write(state);
                         if s.active() && s.mount.fields.contains_key(&key) {
-                            s.widgets.open = (s.widgets.open != Some(key)).then_some(key);
+                            let widgets = s.widgets_mut();
+                            widgets.open = (widgets.open != Some(key)).then_some(key);
                         }
                     })
                     .on_close(move |state: &mut S| {
                         let s = write(state);
-                        if s.widgets.open == Some(key) {
-                            s.widgets.open = None;
+                        if s.widgets().open == Some(key) {
+                            s.widgets_mut().open = None;
                         }
                     })
                     .on_choose(move |state: &mut S, value, _| {
                         let s = write(state);
-                        if s.widgets.open == Some(key) {
-                            s.widgets.open = None;
+                        if s.widgets().open == Some(key) {
+                            s.widgets_mut().open = None;
                             s.edit_at(key, value);
                         }
                     })
@@ -630,32 +636,14 @@ impl<
         if columns.is_empty() {
             return col();
         }
-        let mut count = 0;
-        // Cells become owned descriptions so the 'static cell closure can draw them.
-        let mut cells: Vec<Vec<Cellish>> = Vec::with_capacity(columns.len());
-        for column in &columns {
-            let mut parts = column.children("data");
-            let data = column.e.props.get("data");
-            let values = data.and_then(Read::list).unwrap_or(match data {
-                Some(v @ Value::Element(_)) => std::slice::from_ref(v),
-                _ => &[],
-            });
-            count = count.max(values.len());
-            cells.push(
-                values
-                    .iter()
-                    .map(|v| match v {
-                        Value::Element(_) => parts
-                            .next()
-                            .filter(|n| !s.mount.hidden.contains(&n.key))
-                            .map_or(Cellish::Text(String::new()), |n| {
-                                Cellish::of(n, s.phase() == Phase::Finished, s)
-                            }),
-                        v => Cellish::Text(js::to_string(v)),
-                    })
-                    .collect(),
-            );
-        }
+        let cells = s
+            .widgets()
+            .cells
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| table_cells(&columns, &s.mount))
+            .clone();
+        let count = cells.iter().map(Vec::len).max().unwrap_or_default();
         let kit = Rc::new(self.kit.clone());
         let rev = s.revision();
         // shadcn's Table: muted medium headers, hairlines between rows, no stripes or column rules.
@@ -670,9 +658,9 @@ impl<
         let (row_height, header_height) = (style.row_height, style.header_height);
         let rule = self.kit.c.border_base;
         let mut table = Table::new(
-            move |state: &S| read(state).widgets.table(key),
+            move |state: &S| read(state).widgets().table(key),
             move |state: &mut S| {
-                (write(state).widgets.tables)
+                (write(state).widgets_mut().tables)
                     .entry(key)
                     .or_insert_with(|| TableState::new().key(key.id()))
             },
@@ -689,7 +677,7 @@ impl<
             table = table.column(col.resizable(false));
         }
         table
-            .cell(move |_, row, col| {
+            .cell(move |state, row, col| {
                 let cell = col
                     .parse::<usize>()
                     .ok()
@@ -703,13 +691,12 @@ impl<
                         label,
                         variant,
                         size,
-                        enabled,
                     }) => {
                         let key = *key;
                         Cell::el(
                             styled(Button::new(label.clone()), *variant, &kit)
                                 .control_size(*size)
-                                .disabled(!enabled)
+                                .disabled(!read(state).enabled(key))
                                 .on_press(move |state: &mut S, tx: &mut Tx| {
                                     let s = write(state);
                                     if s.revision() == rev
@@ -734,7 +721,33 @@ impl<
     }
 }
 
-/// An owned table cell, drawn inside the kit's `'static` cell closure.
+fn table_cells(columns: &[Node<'_>], mount: &Mount) -> Cells {
+    Arc::new(
+        columns
+            .iter()
+            .map(|column| {
+                let mut parts = column.children("data");
+                let data = column.e.props.get("data");
+                let values = data.and_then(Read::list).unwrap_or(match data {
+                    Some(v @ Value::Element(_)) => std::slice::from_ref(v),
+                    _ => &[],
+                });
+                values
+                    .iter()
+                    .map(|v| match v {
+                        Value::Element(_) => parts
+                            .next()
+                            .filter(|n| !mount.hidden.contains(&n.key))
+                            .map_or_else(|| Cellish::Text(String::new()), Cellish::of),
+                        v => Cellish::Text(js::to_string(v)),
+                    })
+                    .collect()
+            })
+            .collect(),
+    )
+}
+
+/// An immutable cell description shared by all draws of one mount.
 enum Cellish {
     Text(String),
     Tag {
@@ -746,11 +759,10 @@ enum Cellish {
         label: String,
         variant: ButtonVariant,
         size: ControlSize,
-        enabled: bool,
     },
 }
 impl Cellish {
-    fn of(node: Node, finished: bool, s: &RenderSession) -> Self {
+    fn of(node: Node) -> Self {
         let e = node.e;
         match e.name.as_str() {
             "Tag" => Self::Tag {
@@ -762,11 +774,6 @@ impl Cellish {
                 label: string(e, "label").into(),
                 variant: button_variant(e),
                 size: size(e),
-                enabled: finished
-                    && s.mount
-                        .buttons
-                        .get(&node.key)
-                        .is_some_and(|b| b.plan.is_some()),
             },
             _ => Self::Text(
                 ["text", "label", "title"]
@@ -1151,27 +1158,33 @@ fn bullet(mark: &str, item: &str, k: &Kit) -> El {
 fn inline(src: &str, style: TextStyle, k: &Kit) -> El {
     let mut out = String::with_capacity(src.len());
     let mut spans = Vec::new();
-    let mut bold = None;
-    let mut italic = None;
+    let mut open = [None; 4];
     let mut rest = src;
     let mut prev = ' ';
     while let Some(c) = rest.chars().next() {
-        if rest.starts_with("**") || rest.starts_with("__") {
-            match bold.take() {
-                Some(start) => spans.push(Span::new(start, out.len()).bold()),
-                None => bold = Some(out.len()),
+        if matches!(c, '*' | '_') {
+            let bold = rest[1..].starts_with(c);
+            let len = if bold { 2 } else { 1 };
+            let next = rest[len..].chars().next().unwrap_or(' ');
+            let slot = &mut open[usize::from(c == '_') * 2 + usize::from(bold)];
+            let in_word = prev.is_alphanumeric() && next.is_alphanumeric();
+            if !in_word
+                && !prev.is_whitespace()
+                && let Some((start, _, _)) = slot.take()
+            {
+                let span = Span::new(start, out.len());
+                spans.push(if bold { span.bold() } else { span.italic() });
+                rest = &rest[len..];
+                continue;
             }
-            rest = &rest[2..];
-            continue;
-        }
-        let next = rest[c.len_utf8()..].chars().next().unwrap_or(' ');
-        let flanking = !(prev.is_alphanumeric() && next.is_alphanumeric());
-        if (c == '*' || c == '_') && flanking {
-            match italic.take() {
-                Some(start) => spans.push(Span::new(start, out.len()).italic()),
-                None => italic = Some(out.len()),
+            if !in_word && !next.is_whitespace() && slot.is_none() {
+                *slot = Some((out.len(), rest.len(), &rest[..len]));
+                rest = &rest[len..];
+                continue;
             }
-            rest = &rest[1..];
+            out.push_str(&rest[..len]);
+            prev = c;
+            rest = &rest[len..];
             continue;
         }
         if c == '`'
@@ -1180,6 +1193,7 @@ fn inline(src: &str, style: TextStyle, k: &Kit) -> El {
             let start = out.len();
             out.push_str(&rest[1..1 + end]);
             spans.push(Span::new(start, out.len()).mono().bg(k.c.layer_02, 2.));
+            prev = '`';
             rest = &rest[end + 2..];
             continue;
         }
@@ -1195,6 +1209,7 @@ fn inline(src: &str, style: TextStyle, k: &Kit) -> El {
                     .color(k.c.text_accent)
                     .underline(k.c.text_accent),
             );
+            prev = ')';
             rest = &rest[close + end + 1..];
             continue;
         }
@@ -1210,6 +1225,20 @@ fn inline(src: &str, style: TextStyle, k: &Kit) -> El {
         out.push(c);
         prev = c;
         rest = &rest[c.len_utf8()..];
+    }
+    // Restore unmatched delimiters in reverse source order, including streamed prefixes.
+    open.sort_by_key(|entry| entry.map(|(_, remaining, _)| remaining));
+    for (at, _, delimiter) in open.into_iter().flatten() {
+        out.insert_str(at, delimiter);
+        let (at, len) = (at as u32, delimiter.len() as u32);
+        for span in &mut spans {
+            if span.start >= at {
+                span.start += len;
+            }
+            if span.end > at {
+                span.end += len;
+            }
+        }
     }
     spans.retain(|s: &Span| s.start < s.end);
     rich(out, spans)
@@ -1321,47 +1350,71 @@ fn bars(node: Node, kind: Kind, k: &Kit) -> El {
         group = group.child(plots);
     } else {
         let data: Vec<Vec<f32>> = series.iter().map(values).collect();
-        let mut max = f32::EPSILON;
-        for l in 0..labels.len() {
-            for (_, members) in &groups {
-                let total: f32 = members
-                    .iter()
-                    .filter_map(|&i| data[i].get(l).copied())
-                    .filter(|v| v.is_finite() && *v > 0.)
-                    .sum();
-                max = max.max(total);
-            }
-        }
         let height = e
             .props
             .get("height")
             .and_then(Read::num)
             .map_or(200., |h| h.clamp(80., 800.) as f32);
-        let plot = stacked(labels, &data, &groups, max, horizontal, k);
+        let plot = stacked(labels, &data, &groups, horizontal, k);
         group = group.child(if horizontal { plot } else { plot.h(height) });
         group = group.child(legend(series.iter().map(|s| string(s.e, "category")), k));
     }
     axis(group, e, "xLabel", k)
 }
+#[derive(Default)]
+struct StackRange {
+    low: f32,
+    high: f32,
+}
+
+impl StackRange {
+    fn add(&mut self, value: f32) -> Option<(f32, f32)> {
+        if !value.is_finite() || value == 0. {
+            return None;
+        }
+        let edge = if value < 0. {
+            &mut self.low
+        } else {
+            &mut self.high
+        };
+        let start = *edge;
+        *edge += value;
+        Some((start, *edge))
+    }
+}
+
 /// Stacked and grouped-stacked bars, which the kit's single-series BarChart cannot draw.
 fn stacked(
     labels: &[Value],
     data: &[Vec<f32>],
     groups: &[(Option<&str>, Vec<usize>)],
-    max: f32,
     horizontal: bool,
     k: &Kit,
 ) -> El {
     const VIEW: f32 = 100.;
+    let mut domain = StackRange::default();
+    for l in 0..labels.len() {
+        for (_, members) in groups {
+            let mut range = StackRange::default();
+            for &i in members {
+                if let Some(&value) = data[i].get(l) {
+                    range.add(value);
+                }
+            }
+            domain.low = domain.low.min(range.low);
+            domain.high = domain.high.max(range.high);
+        }
+    }
+    let scale =
+        |v: f32| (v - domain.low) / (domain.high - domain.low).max(f32::MIN_POSITIVE) * VIEW;
     let segments = |l: usize, members: &[usize], at: f32, width: f32, mut shape: Shape| {
-        let mut base = 0.;
+        let mut range = StackRange::default();
         for &i in members {
             let v = data[i].get(l).copied().unwrap_or(f32::NAN);
-            if !v.is_finite() || v <= 0. {
+            let Some((start, end)) = range.add(v) else {
                 continue;
-            }
-            let (a, b) = (base / max * VIEW, (base + v) / max * VIEW);
-            base += v;
+            };
+            let (a, b) = (scale(start.min(end)), scale(start.max(end)));
             let quad = if horizontal {
                 vec![[a, at], [b, at], [b, at + width], [a, at + width]]
             } else {
@@ -1545,4 +1598,14 @@ fn pie(e: &Element, k: &Kit) -> El {
                 .a11y_hidden(),
         )
         .child(legend(names.iter().map(String::as_str), k))
+}
+
+#[test]
+fn stacks_accumulate_on_both_sides_of_zero() {
+    let mut range = StackRange::default();
+    assert_eq!(range.add(10.), Some((0., 10.)));
+    assert_eq!(range.add(-7.), Some((0., -7.)));
+    assert_eq!(range.add(f32::NAN), None);
+    assert_eq!(range.add(-3.), Some((-7., -10.)));
+    assert_eq!(range.add(4.), Some((10., 14.)));
 }

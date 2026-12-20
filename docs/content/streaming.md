@@ -20,7 +20,9 @@ assert!(ui.finish());
 assert!(ui.diagnostics().is_empty());
 ```
 
-Each `push` reparses what has arrived and redraws, so chunks can split statements anywhere. Push only the new decoded text, not JSON envelopes or the whole reply so far. Batch tokens and push once per frame.
+Each `push` reparses what has arrived and redraws, so chunks can split statements anywhere. Push only the new decoded text, not JSON envelopes or the whole reply so far. Use `ui.push_many(deltas)` once per frame to refresh at most once, without joining the strings yourself. Flush the last batch before `finish()`.
+
+`ui.session_mut().push_many(id, deltas)` also checks the stream ID. If a new `]]>openui:content` section replaces an earlier attempt, the session drops discarded defaults but keeps edits the user made while streaming.
 
 ## What shows mid-stream
 
