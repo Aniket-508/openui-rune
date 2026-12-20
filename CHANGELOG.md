@@ -1,5 +1,15 @@
 # openui-rune
 
+## 0.5.0 — 2026-12-20
+
+### Minor changes
+
+- [050318d](https://github.com/Aniket-508/openui-rune/commit/050318d93c5853bf7d8fbf173642f07b42c7e593) Use `RenderSession` without Rune by disabling default features, or register interactive string fields with `Library::builder()`. Batch tokens with `push_many`, inspect `try_press` outcomes and schedule refreshes with `next_wake`. Tool requests are limited to 128 active and 128 deferred.
+  
+  Overlapping mutations now retain their own follow-ups. Named forms emit only their own values and retry sections discard superseded defaults. Fix keyboard submission, Callout visibility, Markdown operators and negative stacked bars, and cache table cells across redraws.
+  
+  Rust 1.98 is now required. Custom library fingerprints include defaults instead of help text; previously saved custom replies need the original library or migration. Built-in library versions are unchanged. — Thanks @devin-ai-integration[bot]!
+
 ## 0.4.0 — 2026-12-16
 
 ### Minor changes
